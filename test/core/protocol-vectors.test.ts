@@ -142,7 +142,7 @@ describe("the transparent grant vectors, through verify_grant_receipt", () => {
         grant_payload_mismatch: "field rules",
         receipt_count: "receipt count",
       };
-      const want = cause[row.expect.reason];
+      const want = cause[row.expect.reason ?? ""];
       if (want !== undefined) {
         for (const q of [
           "append-authority",
