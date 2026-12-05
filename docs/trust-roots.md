@@ -310,7 +310,7 @@ A bare "valid" names no question. Every result carries these four, each
 | Did the log operator sign for this leaf's addition?                    | **sealing**          | every root: checked locally under a signature root, implied under an accumulator | the operator's key, or an accumulator that could only hold a signed checkpoint |
 | Did the log operator show the same log to everyone (one true history)? | **split-view**       | `known-accumulator` and `checkpoint-chain` only                                  | an accumulator the operator does not control                                   |
 | Did the leaf signer have authority to write to the log?                | **append-authority** | `verify_grant_receipt` only, under any root                                      | the committed grant that admitted the signer, itself sealed into the log       |
-| Who signed this leaf?                                                  | **attribution**      | every root                                                                       | your own copy of the payload bytes and the entry id the leaf commits           |
+| Who signed this leaf?                                                  | **attribution**      | every root                                                                       | your own copy of the Signed Statement as registered           |
 
 **`not_answered_by_this_root` is a real answer** and must reach the user. A
 client that renders only `ok` is using this tool wrong.
