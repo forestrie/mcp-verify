@@ -107,3 +107,14 @@ reconstructed at runtime from `manifest.json` by `src/node/fixtures.ts`
 rather than freezing a ninth file keeps the manifest the single source of
 truth, and `test/core/verify-grant-receipt.test.ts` proves the reconstruction
 is right by verifying the frozen receipt against the frozen genesis with it.
+
+## The protocol -01 vectors
+
+`test/vectors/mmr-profile-01.json` is copied byte-for-byte from
+`forestrie/protocol` `vectors/fixtures/mmr-profile-01.json` at
+`f1293feb19de45ee8f331efdec73ec98fd37ff2f` (SHA-256
+`6c384f5efbbd7b79c50afbb9b62a45afcf22d48581d4c56a531a6ffcdfae82ec`, the
+value in that repo's `vectors/SHA256SUMS`). `test/core/protocol-vectors.test.ts`
+runs its `statements` and grant `transparent_statements` rows. It is under
+`test/` and not shipped. Re-copy it, and update this hash, when protocol
+changes the file.
