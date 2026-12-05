@@ -323,11 +323,11 @@ function appendAuthority(input: QuestionsInput): QuestionAnswer {
   return input.ok
     ? answer(
         "ok",
-        "the leaf commits exactly the grant you supplied, so that grant was admitted to this log",
+        "the leaf commits the inner hash of this grant's -65538 fields (ADR-0072 D3) at the idtimestamp the receipt holds, so that grant was admitted to this log",
       )
     : answer(
         "failed",
-        "the leaf does not commit the grant you supplied at this idtimestamp",
+        "the leaf does not commit the inner hash of this grant's -65538 fields at the idtimestamp the receipt holds",
       );
 }
 
@@ -515,7 +515,7 @@ export function diagnosticsFor(input: QuestionsInput): Diagnostic[] {
       code: "grant_authority_not_checked_for_payload_receipt",
       message:
         "verify_receipt proves that this statement's entry-digest (protected header, payload and signature; the unprotected header is ignored) was sequenced at the idtimestamp the receipt holds. " +
-        "It does not check that whoever registered them held a grant to write to this log; " +
+        "It does not check that whoever registered it held a grant to write to this log; " +
         "that is verify_grant_receipt's question.",
     });
   }
