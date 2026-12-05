@@ -95,6 +95,25 @@ describe("verifyReceipt — a Signed Statement and its -01 receipt", () => {
       expect(r.ok, root.root).toBe(false);
       expect(r.stage, root.root).toBe("binding");
       expect(r.reason, root.root).toMatch(/^envelope_|^protected_header_/);
+      // Nothing before the binding stage ran, so none of it reads "ok", and
+      // the refusal is an attribution fault, not a sealing one.
+      expect(
+        r.stages.map((row) => [row.stage, row.status]),
+        root.root,
+      ).toEqual([
+        ["parse", "skipped"],
+        ["signature", "skipped"],
+        ["inclusion", "skipped"],
+        ["binding", "failed"],
+      ]);
+      expect(r.questions.sealing.status, root.root).toBe(
+        "not_answered_by_this_root",
+      );
+      expect(r.questions.attribution.status, root.root).toBe("failed");
+      expect(
+        r.diagnostics.map((d) => d.code),
+        root.root,
+      ).not.toContain("detached_payload_stage_collapse");
     }
   });
 });

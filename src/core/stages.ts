@@ -44,6 +44,29 @@ export const ANCHORED_SIGNATURE_REASON =
   "an anchored peak match implies a valid publishing signature";
 
 /**
+ * The reasons for which a statement is refused at the envelope (ADR-0072 D2,
+ * D4), before the receipt is decoded. At the `binding` stage they say the
+ * statement was never admitted, not that the leaf failed to commit it.
+ */
+const ENTRY_REFUSAL_REASONS: ReadonlySet<string> = new Set([
+  "envelope_not_shortest_form",
+  "envelope_malformed",
+  "protected_header_invalid",
+  "webauthn_entry_unsupported",
+  "endorsement_invalid",
+]);
+
+/** Did this result refuse the statement at the envelope? */
+export function isEntryRefusal(result: ReceiptVerifyResult): boolean {
+  return (
+    !result.ok &&
+    result.stage === "binding" &&
+    result.reason !== undefined &&
+    ENTRY_REFUSAL_REASONS.has(result.reason)
+  );
+}
+
+/**
  * Expand the library's `{ok, stage, reason}` into one row per stage: on
  * success all four pass; on failure the reported stage failed, earlier stages
  * passed, later stages were not reached.
@@ -58,6 +81,19 @@ export const ANCHORED_SIGNATURE_REASON =
 export function stageRows(result: ReceiptVerifyResult): StageRow[] {
   if (result.ok) {
     return VERIFY_STAGES.map((stage) => ({ stage, status: "ok" as const }));
+  }
+  if (isEntryRefusal(result)) {
+    // The envelope was refused before the receipt was read: nothing before
+    // the binding stage ran, so none of it is "ok".
+    return VERIFY_STAGES.map((stage) =>
+      stage === "binding"
+        ? {
+            stage,
+            status: "failed" as const,
+            reason: result.reason ?? "unknown",
+          }
+        : { stage, status: "skipped" as const },
+    );
   }
   const failedAt = VERIFY_STAGES.indexOf(result.stage);
   if (failedAt === -1) {

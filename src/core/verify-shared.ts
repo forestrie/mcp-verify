@@ -37,6 +37,7 @@ import { rootAnswersSplitView } from "./root.js";
 import {
   anchoredStageRows,
   knownKeyStageRows,
+  isEntryRefusal,
   stageRows,
   VERIFY_STAGES,
 } from "./stages.js";
@@ -639,6 +640,7 @@ export function assembleResult(input: AssembleInput): VerifyResult {
     ok: input.result.ok,
     stage: input.result.stage,
     detachedPayload: input.detachedPayload === true,
+    entryRefused: isEntryRefusal(input.result),
     anchored: input.anchor?.anchored,
     reason: input.result.reason,
     attested: used.length > 0,

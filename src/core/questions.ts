@@ -56,6 +56,9 @@ export type QuestionsInput = {
   /** True when the receipt's COSE payload is detached (null) — the condition
    *  that makes the stage collapse possible at all. */
   detachedPayload: boolean;
+  /** The statement was refused at the envelope, before the receipt was
+   *  decoded: no signature, peak or proof was evaluated. */
+  entryRefused?: boolean | undefined;
   /** Set only at the accumulator/checkpoint roots: did the recomputed peak
    *  match a trusted accumulator? `undefined` means the check never ran. */
   anchored?: boolean | undefined;
@@ -145,6 +148,9 @@ function chainUnboundNote(root: RootName): string {
 
 const NOT_ANSWERED: QuestionStatus = "not_answered_by_this_root";
 
+const ENTRY_REFUSED_NOTE =
+  "the statement was refused at the envelope before the receipt was read, so no signature or peak was evaluated";
+
 const ROOT_ANCHOR_NOTE: Record<RootName, string> = {
   genesis: "trust root derived from the log's genesis document",
   "known-log-key": "trust root is a log owner key you supplied out of band",
@@ -168,6 +174,9 @@ function answer(status: QuestionStatus, note: string): QuestionAnswer {
  * real answers; the note says which one you got.
  */
 function sealing(input: QuestionsInput): QuestionAnswer {
+  if (input.entryRefused === true) {
+    return answer(NOT_ANSWERED, ENTRY_REFUSED_NOTE);
+  }
   const anchoredRoot = rootAnswersSplitView(input.root);
   if (
     input.ok &&
@@ -240,6 +249,9 @@ function sealing(input: QuestionsInput): QuestionAnswer {
  * trusts independently of the log operator can answer it.
  */
 function splitView(input: QuestionsInput): QuestionAnswer {
+  if (input.entryRefused === true) {
+    return answer(NOT_ANSWERED, ENTRY_REFUSED_NOTE);
+  }
   if (!rootAnswersSplitView(input.root)) {
     return answer(
       NOT_ANSWERED,
@@ -305,6 +317,12 @@ function appendAuthority(input: QuestionsInput): QuestionAnswer {
  * claimed. Nothing weaker, and nothing stronger.
  */
 function attribution(input: QuestionsInput): QuestionAnswer {
+  if (input.entryRefused === true) {
+    return answer(
+      "failed",
+      "the statement you supplied was refused at the envelope, so it cannot be the leaf's content",
+    );
+  }
   if (input.stage === "parse") {
     return answer(
       NOT_ANSWERED,
@@ -342,7 +360,7 @@ export function diagnosticsFor(input: QuestionsInput): Diagnostic[] {
   const out: Diagnostic[] = [];
   const anchoredRoot = rootAnswersSplitView(input.root);
 
-  if (!anchoredRoot && input.detachedPayload) {
+  if (!anchoredRoot && input.detachedPayload && input.entryRefused !== true) {
     out.push({
       code: "detached_payload_stage_collapse",
       message:
