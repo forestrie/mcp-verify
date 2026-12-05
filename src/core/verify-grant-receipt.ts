@@ -67,22 +67,20 @@ export type VerifyGrantReceiptInput = {
 };
 
 /**
- * Does the top-level CBOR item have Forestrie-Grant COSE Sign1's shape: a
- * 4-element array (head byte 0x84), tag 18 or not (`0xd2 0x84`)? A raw grant
- * payload is always a CBOR map (`grant-codec.ts`'s `encodeGrantPayload`
- * emits one), so an array of 4 can only ever be a Sign1 four-tuple, never
- * raw payload CBOR wearing COSE's clothes. Used to decide whether a
- * `decodeForestrieGrantCose` failure is real (the bytes claimed to be COSE
- * and were not valid) or just a sign the bytes were never COSE to begin with.
+ * Is the top-level CBOR item a map (major type 5)? A raw grant payload is
+ * always a CBOR map (`grant-codec.ts`'s `encodeGrantPayload` emits one), and
+ * a Forestrie-Grant COSE Sign1 never is: it is an array, tagged or not. So
+ * the first item's major type alone picks the path, and a COSE envelope
+ * whose array or tag head is not in shortest form still reaches
+ * `readStatementEnvelope` for its own reason.
  *
- * The test reads the head bytes and does not decode the item. A transparent
+ * The test reads the head byte and does not decode the item. A transparent
  * grant's unprotected header is read in any key order (ADR-0072 D4,
  * ADR-0077), so a deterministic decode of the whole item would send a
  * conformant grant, whose 394 receipt follows -65538, down the raw path.
  */
-function looksLikeForestrieGrantCose(bytes: Uint8Array): boolean {
-  if (bytes[0] === 0x84) return true;
-  return bytes[0] === 0xd2 && bytes[1] === 0x84;
+function looksLikeRawGrantPayload(bytes: Uint8Array): boolean {
+  return bytes.length > 0 && bytes[0]! >> 5 === 5;
 }
 
 /**
@@ -124,7 +122,7 @@ function requireOneReceiptAt394(bytes: Uint8Array): void {
  * map" message.
  */
 async function decodeCommittedGrant(bytes: Uint8Array): Promise<Grant> {
-  if (looksLikeForestrieGrantCose(bytes)) {
+  if (!looksLikeRawGrantPayload(bytes)) {
     try {
       const { grant } = await decodeForestrieGrantCose(bytes);
       requireOneReceiptAt394(bytes);
@@ -139,31 +137,22 @@ async function decodeCommittedGrant(bytes: Uint8Array): Promise<Grant> {
       );
     }
   }
-  let grant: Grant;
+  // decodeGrantPayload truncates and pads fields, so the commitment would be
+  // over a canonicalised grant, not the bytes the caller gave. A raw payload
+  // is the -65538 field map itself, so the field rules (ADR-0076 D2;
+  // log-authority-and-grants.md §2.3) run first, before decodeGrantPayload
+  // can throw its own plain error for a field too long or a retired key.
   try {
-    grant = decodeGrantPayload(bytes);
+    await grantFieldsInnerHash(bytes);
+    return decodeGrantPayload(bytes);
   } catch (err) {
+    if (err instanceof ReceiptRefusal) throw err;
     throw new VerifyInputError(
       `committedGrant is neither a Forestrie-Grant COSE Sign1 nor a raw grant payload: ${
         err instanceof Error ? err.message : String(err)
       }`,
     );
   }
-  // decodeGrantPayload truncates and pads fields, so the commitment would be
-  // over a canonicalised grant, not the bytes the caller gave. A raw payload
-  // is the -65538 field map itself, so it takes the COSE path's width and
-  // zero-high-half rules (ADR-0076 D2; log-authority-and-grants.md §2.3).
-  try {
-    await grantFieldsInnerHash(bytes);
-  } catch (err) {
-    if (err instanceof ReceiptRefusal) throw err;
-    throw new VerifyInputError(
-      `committedGrant is a raw grant payload but its fields are refused: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
-  }
-  return grant;
 }
 
 async function rootKeysFor(trust: TrustRoot): Promise<RootVerifyKey[]> {

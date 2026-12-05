@@ -163,7 +163,7 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
    * grant is missing, even under --json. This layer validates its own inputs and returns a clean
    * structured failure instead.
    */
-  it("a committed grant that is neither COSE nor raw payload is a clean parse failure", async () => {
+  it("a committed grant that is neither COSE nor raw payload is refused as a malformed envelope", async () => {
     const c = clean();
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
@@ -171,8 +171,7 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
       trust: { root: "genesis", genesis: GENESIS },
     });
     expect(result.ok).toBe(false);
-    expect(result.stage).toBe("parse");
-    expect(result.reason).toMatch(/neither a Forestrie-Grant COSE Sign1/);
+    expect(result.reason).toBe("envelope_malformed");
     // A failed run still answers the questions it can, and says which it cannot.
     expect(result.questions["split-view"].status).toBe(
       "not_answered_by_this_root",
@@ -206,8 +205,8 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     });
 
     expect(result.ok).toBe(false);
-    expect(result.stage).toBe("parse");
-    expect(result.reason).toMatch(/keys 7 \(signer\) and 8 \(kind\)/);
+    expectGrantRefused(result);
+    expect(result.detail).toMatch(/exactly keys 1 to 6/);
   });
 
   it("a committed grant carrying the retired key 8 (kind) is rejected the same way", async () => {
@@ -229,8 +228,8 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     });
 
     expect(result.ok).toBe(false);
-    expect(result.stage).toBe("parse");
-    expect(result.reason).toMatch(/keys 7 \(signer\) and 8 \(kind\)/);
+    expectGrantRefused(result);
+    expect(result.detail).toMatch(/exactly keys 1 to 6/);
   });
 
   /**
@@ -444,6 +443,11 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
       "a short owner log id (31 bytes)",
       (m) => m.set(2, (m.get(2) as Uint8Array).slice(1)),
       /key 2 is 31 bytes, not 32/,
+    ],
+    [
+      "a 33-byte log id",
+      (m) => m.set(1, new Uint8Array([0, ...(m.get(1) as Uint8Array)])),
+      /key 1 is 33 bytes, not 32/,
     ],
     [
       "a 9-byte flags field",
