@@ -124,8 +124,10 @@ function requireOneReceiptAt394(bytes: Uint8Array): void {
 async function decodeCommittedGrant(bytes: Uint8Array): Promise<Grant> {
   if (!looksLikeRawGrantPayload(bytes)) {
     try {
-      const { grant } = await decodeForestrieGrantCose(bytes);
+      // The envelope, then the receipt count, then the field rules: the
+      // reference verifier's order, so the typed reason agrees with it.
       requireOneReceiptAt394(bytes);
+      const { grant } = await decodeForestrieGrantCose(bytes);
       return grant;
     } catch (err) {
       // A refusal is the grant's verdict, reported by the caller by reason.

@@ -248,6 +248,8 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
      * hash to the payload and only a field rule can refuse them.
      */
     signMutated = false,
+    /** Further unprotected-header entries, e.g. label 394's receipts. */
+    extraUnprotected: [number, unknown][] = [],
   ): Promise<Uint8Array> {
     const c = clean();
     const decoded = decodeCborDeterministic(c.committedGrant) as Map<
@@ -288,11 +290,27 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     }
     return encodeCoseSign1Raw(
       new Uint8Array(encodeCborDeterministic(new Map([[1, -7]]))),
-      new Map<number, unknown>([[-65538, container]]),
+      new Map<number, unknown>([[-65538, container], ...extraUnprotected]),
       payload,
       new Uint8Array(64).fill(0x5a),
     );
   }
+
+  it("a transparent grant with two receipts and bad fields is refused for its receipt count first", async () => {
+    const c = clean();
+    const committedGrant = await coseWrapCommittedGrant(
+      (m) => m.set(3, new Uint8Array(9)),
+      false,
+      [[394, [c.receipt, c.receipt]]],
+    );
+    const result = await verifyGrantReceipt({
+      receipt: c.receipt,
+      committedGrant,
+      trust: { root: "genesis", genesis: GENESIS },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain("receipt_count");
+  });
 
   it("a COSE-wrapped committed grant verifies against the receipt, as the raw payload does", async () => {
     const c = clean();
