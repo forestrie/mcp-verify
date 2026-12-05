@@ -220,6 +220,11 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
    */
   async function coseWrapCommittedGrant(
     mutate: (m: Map<number, unknown>) => void,
+    /**
+     * Sign the payload over the mutated fields' own preimage, so the fields
+     * hash to the payload and only a field rule can refuse them.
+     */
+    signMutated = false,
   ): Promise<Uint8Array> {
     const c = clean();
     const decoded = decodeCborDeterministic(c.committedGrant) as Map<
@@ -229,9 +234,35 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     const fields = new Map(decoded);
     mutate(fields);
     const container = new Uint8Array(encodeCborDeterministic(fields));
-    const payload = await grantCommitmentHashFromGrant(
+    let payload = await grantCommitmentHashFromGrant(
       decodeGrantPayload(c.committedGrant),
     );
+    if (signMutated) {
+      const u64 = (v: unknown) => {
+        const out = new Uint8Array(8);
+        new DataView(out.buffer).setBigUint64(0, BigInt(v as number), false);
+        return out;
+      };
+      const flags32 = new Uint8Array(32);
+      flags32.set(fields.get(3) as Uint8Array, 24);
+      const parts = [
+        fields.get(1) as Uint8Array,
+        flags32,
+        u64(fields.get(4)),
+        u64(fields.get(5)),
+        fields.get(2) as Uint8Array,
+        fields.get(6) as Uint8Array,
+      ];
+      const preimage = new Uint8Array(parts.reduce((n, a) => n + a.length, 0));
+      let at = 0;
+      for (const a of parts) {
+        preimage.set(a, at);
+        at += a.length;
+      }
+      payload = new Uint8Array(
+        await crypto.subtle.digest("SHA-256", preimage),
+      );
+    }
     return encodeCoseSign1Raw(
       new Uint8Array(encodeCborDeterministic(new Map([[1, -7]]))),
       new Map<number, unknown>([[-65538, container]]),
@@ -345,21 +376,31 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
    * not zero is refused by every verifier (V43), so a statement's data-hash
    * input, which begins `d2 84`, can never collide with a grant's pre-image.
    */
-  it("a COSE-wrapped committed grant whose log id has a non-zero high half is refused", async () => {
-    const c = clean();
-    const committedGrant = await coseWrapCommittedGrant((m) => {
-      const logId = (m.get(1) as Uint8Array).slice();
-      logId[0] = 0x01;
-      m.set(1, logId);
-    });
-    const result = await verifyGrantReceipt({
-      receipt: c.receipt,
-      committedGrant,
-      trust: { root: "genesis", genesis: GENESIS },
-    });
-    expect(result.ok).toBe(false);
-    expect(result.reason).toMatch(/grant_payload_mismatch/);
-  });
+  it.each([
+    ["log id (key 1)", 1],
+    ["owner log id (key 2)", 2],
+  ])(
+    "a COSE-wrapped committed grant whose %s has a non-zero high half is refused",
+    async (_name, key) => {
+      const c = clean();
+      const committedGrant = await coseWrapCommittedGrant((m) => {
+        const logId = (m.get(key) as Uint8Array).slice();
+        logId[0] = 0x01;
+        m.set(key, logId);
+      }, true);
+      const result = await verifyGrantReceipt({
+        receipt: c.receipt,
+        committedGrant,
+        trust: { root: "genesis", genesis: GENESIS },
+      });
+      expect(result.ok).toBe(false);
+      expect(result.stage).toBe("parse");
+      expect(result.reason).toMatch(/\(grant_payload_mismatch\)/);
+      expect(result.reason).toMatch(
+        new RegExp(`key ${key} is not a UUID left-padded with zeros`),
+      );
+    },
+  );
 
   /**
    * The raw path takes the same field rules as the COSE path (ADR-0076 D2,
