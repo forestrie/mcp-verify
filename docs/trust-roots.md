@@ -237,7 +237,7 @@ network — is excluded from this package **by construction**. There is no
 branch for it, and a CI gate bundles the core for `platform: "browser"` and
 fails on any edge to a node builtin, let alone a socket.
 
-## Draft -01 changes
+## 0.9.0 changes: draft -01
 
 This package moves to the published draft -01 packages
 (`@forestrie/receipt-verify` 4.1.0, `@forestrie/encoding` 0.16.0,
