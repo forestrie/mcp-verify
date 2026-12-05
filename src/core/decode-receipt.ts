@@ -28,12 +28,14 @@
  * ## One deliberate behavioural difference
  *
  * The CLI's renderer decodes the protected header with its own lenient
- * CBOR reader. This one uses `decodeCborDeterministic`, which rejects
- * indefinite lengths, floats, non-canonical encodings and trailing bytes. A
- * receipt whose protected header is not deterministic CBOR renders in the
- * CLI and is refused here. That is the right way round for a tamper-evidence
- * tool: the signed bytes are supposed to be canonical, and quietly rendering
- * bytes the verifier would reject is how a decoder becomes misleading.
+ * CBOR reader. This one uses `walkProtectedHeader`, which holds the header
+ * to ADR-0072 D6 as ADR-0075 amends it: the map head, the labels (shortest
+ * form, bytewise order, no duplicates, within int64) and the nesting depth
+ * are checked, and each value is read by value or stepped over, so a value
+ * in a non-shortest head (alg -7 written `38 06`) renders, as the verifier
+ * accepts it. A header that breaks those rules is refused here as it is by
+ * the verifier, so the decoder never renders bytes the verifier would
+ * reject.
  */
 import {
   decodeInclusionReceipt,
@@ -43,8 +45,8 @@ import {
 } from "@forestrie/receipt-verify";
 import {
   CborTag,
-  decodeCborDeterministic,
   decodeCoseSign1,
+  walkProtectedHeader,
 } from "@forestrie/encoding";
 
 /* ------------------------------------------------------------------ *
@@ -442,17 +444,11 @@ export function decodeReceipt(receiptBytes: Uint8Array): DecodedReceipt {
   // function feeds a verification decision.
   let protectedMap: Map<unknown, unknown>;
   try {
-    const decoded = decodeCborDeterministic(protectedBstr);
-    if (!(decoded instanceof Map)) {
-      throw new Error(
-        `expected a CBOR map, got ${decoded === null ? "null" : typeof decoded}`,
-      );
-    }
-    protectedMap = decoded;
+    protectedMap = walkProtectedHeader(protectedBstr);
   } catch (error) {
     throw new DecodeReceiptError(
       "protected-header",
-      `protected header is not a canonical CBOR map: ${
+      `protected header is refused (ADR-0072 D6 as ADR-0075 amends it): ${
         error instanceof Error ? error.message : String(error)
       }`,
     );

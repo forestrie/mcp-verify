@@ -17,7 +17,11 @@ import {
   statementEntryDigest,
   readUnprotectedHeader,
 } from "@forestrie/receipt-verify";
-import { verifyGrantReceipt, verifyReceipt } from "../../src/core/index.js";
+import {
+  decodeReceipt,
+  verifyGrantReceipt,
+  verifyReceipt,
+} from "../../src/core/index.js";
 
 type Expect = {
   result: "accept" | "reject";
@@ -134,5 +138,16 @@ describe("the transparent grant vectors, through verify_grant_receipt", () => {
       expect(result.ok).toBe(false);
       expect(result.reason).toContain(row.expect.reason);
     }
+  });
+});
+
+describe("the accepted inclusion receipts, through decode_receipt", () => {
+  // A receipt a verifier accepts is one the decoder renders (ADR-0075).
+  it.each(
+    VECTORS.inclusion_receipts
+      .filter((r) => r.name.startsWith("accept/"))
+      .map((r) => [r.name, r] as const),
+  )("%s", (_name, row) => {
+    expect(() => decodeReceipt(hex(row.receipt_hex))).not.toThrow();
   });
 });
