@@ -112,9 +112,6 @@ describe("the transparent grant vectors, through verify_grant_receipt", () => {
   const rows = VECTORS.transparent_statements.filter(
     (t) =>
       t.kind === "grant" &&
-      // The count and selection of receipts is the caller's: this tool is
-      // handed the one receipt.
-      t.expect.reason !== "receipt_count" &&
       // The owner's signature over the payload is the grant chain's check,
       // which this tool does not walk (the append-authority question reports
       // what the leaf commits, not who signed it).

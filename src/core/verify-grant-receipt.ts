@@ -17,6 +17,8 @@
 import {
   decodeForestrieGrantCose,
   decodeTrustRootFromGenesis,
+  readStatementEnvelope,
+  readUnprotectedHeader,
   grantCommitmentHashFromGrant,
   grantFieldsInnerHash,
   ReceiptRefusal,
@@ -96,11 +98,38 @@ function looksLikeForestrieGrantCose(bytes: Uint8Array): boolean {
  * payload CBOR, which would only mask it behind a generic "must be a CBOR
  * map" message.
  */
+/**
+ * A transparent grant carries exactly one receipt at label 394, as a
+ * one-element array of byte strings; a grant verifier refuses any other
+ * count as `receipt_count` (protocol vectors). A grant with no 394 is the
+ * grant as registered, the receipt supplied separately, and is accepted.
+ */
+function requireOneReceiptAt394(bytes: Uint8Array): void {
+  const receipts = readUnprotectedHeader(readStatementEnvelope(bytes)).get(
+    394,
+  );
+  if (receipts === undefined) return;
+  if (
+    !Array.isArray(receipts) ||
+    receipts.length !== 1 ||
+    !(receipts[0] instanceof Uint8Array)
+  ) {
+    throw new VerifyInputError(
+      `committedGrant is refused (receipt_count): label 394 must hold exactly one receipt as a byte string, found ${
+        Array.isArray(receipts) ? `${receipts.length} items` : "a non-array"
+      }`,
+    );
+  }
+}
+
 async function decodeCommittedGrant(bytes: Uint8Array): Promise<Grant> {
   if (looksLikeForestrieGrantCose(bytes)) {
     try {
-      return (await decodeForestrieGrantCose(bytes)).grant;
+      const { grant } = await decodeForestrieGrantCose(bytes);
+      requireOneReceiptAt394(bytes);
+      return grant;
     } catch (err) {
+      if (err instanceof VerifyInputError) throw err;
       const reason = err instanceof ReceiptRefusal ? ` (${err.reason})` : "";
       throw new VerifyInputError(
         `committedGrant is a Forestrie-Grant COSE Sign1 but failed to decode${reason}: ${
