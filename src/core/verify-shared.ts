@@ -15,7 +15,7 @@ import {
   importEs256PublicKeyFromGrantDataXy64,
   knownLogKeyFromBytes,
   extractKs256DelegationDigest,
-  parseReceipt,
+  decodeInclusionReceipt,
   selectKs256Attestation,
   verifyReceiptAgainstCheckpointChain,
   verifyReceiptOfflineAgainstKnownAccumulator,
@@ -358,8 +358,7 @@ function unusedLabelFromRecords(
  */
 export function isDetachedPayload(receipt: Uint8Array): boolean | undefined {
   try {
-    const parsed = parseReceipt(receipt);
-    return parsed.coseSign1[2] === null;
+    return decodeInclusionReceipt(receipt).payload === null;
   } catch {
     return undefined;
   }
@@ -380,8 +379,7 @@ function bytesToHex(bytes: Uint8Array): string {
 async function findMatchedPeak(
   input: {
     receiptCbor: Uint8Array;
-    idtimestampBe8: Uint8Array;
-    inner: Uint8Array;
+    entryDigest: Uint8Array;
   },
   accumulator: Uint8Array[],
 ): Promise<number | null> {
@@ -431,8 +429,7 @@ export type AnchoredOutcome = {
  */
 export async function verifyAtKnownAccumulator(input: {
   receiptCbor: Uint8Array;
-  idtimestampBe8: Uint8Array;
-  inner: Uint8Array;
+  entryDigest: Uint8Array;
   accumulatorBytes: Uint8Array;
 }): Promise<AnchoredOutcome> {
   // A snapshot that does not decode is an input error, reported as a
@@ -452,8 +449,7 @@ export async function verifyAtKnownAccumulator(input: {
   }
   const result = await verifyReceiptOfflineAgainstKnownAccumulator({
     receiptCbor: input.receiptCbor,
-    idtimestampBe8: input.idtimestampBe8,
-    inner: input.inner,
+    entryDigest: input.entryDigest,
     accumulator: snapshot.accumulator,
     size: snapshot.size,
   });
@@ -461,8 +457,7 @@ export async function verifyAtKnownAccumulator(input: {
     ? await findMatchedPeak(
         {
           receiptCbor: input.receiptCbor,
-          idtimestampBe8: input.idtimestampBe8,
-          inner: input.inner,
+          entryDigest: input.entryDigest,
         },
         snapshot.accumulator,
       )
@@ -496,8 +491,7 @@ export async function verifyAtKnownAccumulator(input: {
  */
 export async function verifyAtCheckpointChain(input: {
   receiptCbor: Uint8Array;
-  idtimestampBe8: Uint8Array;
-  inner: Uint8Array;
+  entryDigest: Uint8Array;
   checkpoints: readonly Uint8Array[];
   rootKeys: RootVerifyKey[];
   /** ERC-1271 attestations for a KS256 contract root, with its genesis. */
@@ -512,8 +506,7 @@ export async function verifyAtCheckpointChain(input: {
   const genesis = input.attestation?.forestGenesisCbor;
   const out = await verifyReceiptAgainstCheckpointChain({
     receiptCbor: input.receiptCbor,
-    idtimestampBe8: input.idtimestampBe8,
-    inner: input.inner,
+    entryDigest: input.entryDigest,
     checkpoints: input.checkpoints,
     rootKeys: input.rootKeys,
     ...(atts.length > 0 ? { attestations: atts } : {}),

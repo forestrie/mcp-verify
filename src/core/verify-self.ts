@@ -3,21 +3,19 @@
  * package's own release-time self-registration receipt actually vouch for
  * the bytes it ships?
  *
- * The bundle (`fixtures/self/` at release time; `test/fixtures/self-bundle/`
- * frozen for tests — see its PROVENANCE.md) is six files: `provenance.json`
+ * The bundle (`fixtures/self/` at release time; built at run time in the
+ * tests, `test/core/self-bundle.ts`) is five files: `provenance.json`
  * (name/version/gitCommit/builtAt), `statement.cose` (a plain COSE Sign1,
  * ES256, whose payload is the exact `provenance.json` bytes, ATTACHED — not
  * detached), `receipt.cbor`, `genesis.cbor`, `log-key.xy.b64` (the
- * publications log owner's raw 64-byte P-256 point) and `entry-id.txt`.
+ * publications log owner's raw 64-byte P-256 point).
  *
  * Two things this file checks that a plain `verifyReceipt` call would not:
  *
  * 1. The receipt's leaf commits to the SIGNED STATEMENT BYTES
- *    (`statement.cose`), not to the raw `provenance.json` — verified at
- *    capture with the `forestrie` CLI (see the frozen bundle's PROVENANCE.md):
- *    `--payload statement.cose` PASSES, `--payload provenance.json` reports
- *    `signature_invalid` (the familiar detached-payload-shaped collapse,
- *    except here it is the WRONG PAYLOAD, not a detached one). So step (a)
+ *    (`statement.cose`), not to the raw `provenance.json`: the entry-digest
+ *    is the CCF data-hash of the signed statement's envelope (ADR-0072 D2),
+ *    so `provenance.json` is not an entry the envelope admits. So step (a)
  *    below always verifies against `statementCose`, never `provenanceJson`
  *    directly, and step (b) is what closes the gap: does `statement.cose`'s
  *    own signed payload actually equal the `provenance.json` bytes the
@@ -59,8 +57,6 @@ export type SelfBundle = {
   genesis: Uint8Array;
   /** Raw 64-byte P-256 x‖y: the publications log owner's public point. */
   logKeyXy: Uint8Array;
-  /** 32 lowercase hex: idtimestamp_be8 ‖ mmrIndex_be8. */
-  entryId: string;
 };
 
 /** `provenance.json`, parsed. `null` when the bytes are not that shape —
@@ -160,13 +156,13 @@ function selfAttribution(
         "the statement's ES256 signature verifies under log-key.xy.b64 (the " +
         "log owner's key), its signed payload is byte-for-byte this " +
         "provenance.json, and the receipt commits exactly these statement " +
-        "bytes at this entry id",
+        "bytes at the position its ts-leaf-data names",
     };
   }
   const problems: string[] = [];
   if (base.status !== "ok") {
     problems.push(
-      "the receipt does not commit these statement bytes at this entry id",
+      "the receipt does not commit these statement bytes at the position its ts-leaf-data names",
     );
   }
   if (statementSignature !== "ok") {
@@ -195,8 +191,7 @@ export async function verifySelf(
   // directly — see the module doc for the frozen-bundle evidence.
   const base = await verifyReceipt({
     receipt: bundle.receipt,
-    payload: bundle.statementCose,
-    entryId: bundle.entryId,
+    statement: bundle.statementCose,
     trust: root,
   });
 

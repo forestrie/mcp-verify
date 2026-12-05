@@ -3,7 +3,7 @@
  * generated at run time (no committed evidence).
  *
  * The chain is over the KS256 fixture's two-leaf MMR (size 3): node 0 is the
- * sibling `0x42…` in the receipt's inclusion path, node 1 is the receipt's
+ * filler leaf in the receipt's inclusion path, node 1 is the receipt's
  * leaf (mmrIndex 1), node 2 is the peak. That lets a chain be built in one
  * link (0 -> 3, covers the leaf) or two (0 -> 1, then 1 -> 3), where the
  * first link's signed size 1 does NOT cover the leaf at index 1.
@@ -21,10 +21,7 @@ import {
   encodeCborDeterministic,
   encodeSigStructure,
 } from "@forestrie/encoding";
-import {
-  accumulatorPayload,
-  univocityLeafHash,
-} from "@forestrie/receipt-verify";
+import { accumulatorPayload } from "@forestrie/receipt-verify";
 import type { Ks256Fixture } from "./ks256-fixture.js";
 
 export type Es256Root = { pair: CryptoKeyPair; keyXy: Uint8Array };
@@ -166,8 +163,8 @@ export async function twoLinks(
   certFirst: Uint8Array,
   certSecond: Uint8Array,
 ): Promise<Uint8Array[]> {
-  const node0 = new Uint8Array(32).fill(0x42);
-  const leafHash = await univocityLeafHash(fx.idtimestampBe8, fx.inner);
+  const node0 = fx.log.path[0]!;
+  const leafHash = fx.log.leaf;
   return [
     await buildLink(fx, certFirst, 1n, [0n, 1n, [], [node0]], [node0]),
     await buildLink(fx, certSecond, 3n, [1n, 3n, [[leafHash]], []], [fx.peak]),

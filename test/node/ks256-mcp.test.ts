@@ -12,9 +12,13 @@ import {
   buildKs256Fixture,
   encodedAttestationFor,
 } from "../core/ks256-fixture.js";
+import { buildStatement } from "../core/receipt-01.js";
+import { statementEntryDigest } from "@forestrie/receipt-verify";
 
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
-const PAYLOAD = new TextEncoder().encode("mcp ks256 statement");
+const STATEMENT = buildStatement(
+  new TextEncoder().encode("mcp ks256 statement"),
+);
 
 let client: Client;
 
@@ -30,8 +34,9 @@ afterAll(async () => {
 });
 
 async function fixture() {
-  const inner = new Uint8Array(await crypto.subtle.digest("SHA-256", PAYLOAD));
-  return buildKs256Fixture(inner, { contractRoot: true });
+  return buildKs256Fixture(await statementEntryDigest(STATEMENT), {
+    contractRoot: true,
+  });
 }
 
 describe("advertised schema", () => {
@@ -62,8 +67,7 @@ describe("verify_receipt with a KS256 contract root", () => {
       name: "verify_receipt",
       arguments: {
         receipt: { b64: b64(fx.receipt) },
-        payload: { b64: b64(PAYLOAD) },
-        entryId: fx.entryId,
+        statement: { b64: b64(STATEMENT) },
         trust: {
           root: "known-log-key",
           ks256Address: fx.rootAddressHex,
@@ -92,8 +96,7 @@ describe("verify_receipt with a KS256 contract root", () => {
       name: "verify_receipt",
       arguments: {
         receipt: { b64: b64(fx.receipt) },
-        payload: { b64: b64(PAYLOAD) },
-        entryId: fx.entryId,
+        statement: { b64: b64(STATEMENT) },
         trust: { root: "known-log-key", ks256Address: fx.rootAddressHex },
       },
     });
@@ -113,8 +116,7 @@ describe("input validation", () => {
       fx,
       args: {
         receipt: { b64: b64(fx.receipt) },
-        payload: { b64: b64(PAYLOAD) },
-        entryId: fx.entryId,
+        statement: { b64: b64(STATEMENT) },
       },
     };
   };

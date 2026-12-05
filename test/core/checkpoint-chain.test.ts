@@ -92,7 +92,6 @@ describe("verifyGrantReceipt at the checkpoint-chain root", () => {
     const r = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant: c.committedGrant,
-      entryId: c.entryId,
       trust: {
         root: "checkpoint-chain",
         checkpoints: CHAIN,
@@ -113,7 +112,6 @@ describe("verifyGrantReceipt at the checkpoint-chain root", () => {
     const r = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant: c.committedGrant,
-      entryId: c.entryId,
       trust: {
         root: "checkpoint-chain",
         checkpoints: CHAIN,
@@ -130,7 +128,6 @@ describe("verifyGrantReceipt at the checkpoint-chain root", () => {
     const r = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant: c.committedGrant,
-      entryId: c.entryId,
       trust: { root: "checkpoint-chain", checkpoints: CHAIN },
     });
     expect(r.ok).toBe(false);
@@ -143,7 +140,6 @@ describe("verifyGrantReceipt at the checkpoint-chain root", () => {
     const r = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant: c.committedGrant,
-      entryId: c.entryId,
       // The golden log's key, against the burial log's chain.
       trust: {
         root: "checkpoint-chain",

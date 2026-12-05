@@ -1,7 +1,7 @@
 /**
  * `verifyGrantReceipt` over the frozen golden vectors.
  *
- * The golden fixtures ARE a grant receipt (detached payload, 118 B), so this
+ * The golden fixtures ARE a grant receipt (detached payload, draft -01 form), so this
  * is the function the vectors can exercise directly — which is why it was
  * written before `verifyReceipt`.
  */
@@ -9,16 +9,17 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   decodeCborDeterministic,
+  decodeGrantPayload,
   encodeCborDeterministic,
   encodeCoseSign1Raw,
 } from "@forestrie/encoding";
+import { grantCommitmentHashFromGrant } from "@forestrie/receipt-verify";
 import { verifyGrantReceipt, VERIFIER } from "../../src/core/index.js";
 import {
   BURIAL_MANIFEST,
   GOLDEN_MANIFEST,
   fromHex,
   goldenCommittedGrant,
-  goldenEntryId,
 } from "../../src/node/fixtures.js";
 import { GENESIS, grantCases } from "./tamper.js";
 
@@ -44,7 +45,6 @@ describe("verifyGrantReceipt — the frozen receipt against the frozen genesis",
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant: c.committedGrant,
-      entryId: c.entryId,
       trust: { root: "genesis", genesis: GENESIS },
     });
     expect(result.ok).toBe(true);
@@ -65,7 +65,6 @@ describe("verifyGrantReceipt — the frozen receipt against the frozen genesis",
    */
   it("the reconstructed committed grant is the one the leaf commits", async () => {
     expect(goldenCommittedGrant().byteLength).toBeGreaterThan(64);
-    expect(goldenEntryId()).toMatch(/^[0-9a-f]{32}$/);
   });
 
   it("verifies at the known-log-key root, and says the anchor is not genesis", async () => {
@@ -73,7 +72,6 @@ describe("verifyGrantReceipt — the frozen receipt against the frozen genesis",
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant: c.committedGrant,
-      entryId: c.entryId,
       trust: { root: "known-log-key", keyXy: KEY_XY },
     });
     expect(result.ok).toBe(true);
@@ -89,7 +87,6 @@ describe("verifyGrantReceipt — the frozen receipt against the frozen genesis",
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant: c.committedGrant,
-      entryId: c.entryId,
       trust: { root: "known-log-key", keyXy: otherLog },
     });
     expect(result.ok).toBe(false);
@@ -108,7 +105,6 @@ describe("verifyGrantReceipt — the frozen receipt against the frozen genesis",
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant: c.committedGrant,
-      entryId: c.entryId,
       trust: { root: "known-log-key", keyXy: wrong },
     });
     expect(result.ok).toBe(false);
@@ -121,7 +117,6 @@ describe("verifyGrantReceipt — the frozen receipt against the frozen genesis",
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant: c.committedGrant,
-      entryId: c.entryId,
       trust: { root: "known-log-key", keyXy: new Uint8Array(32) },
     });
     expect(result.ok).toBe(false);
@@ -148,7 +143,6 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant: new Uint8Array([0xff, 0xff, 0xff]),
-      entryId: c.entryId,
       trust: { root: "genesis", genesis: GENESIS },
     });
     expect(result.ok).toBe(false);
@@ -183,7 +177,6 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant,
-      entryId: c.entryId,
       trust: { root: "genesis", genesis: GENESIS },
     });
 
@@ -207,7 +200,6 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant,
-      entryId: c.entryId,
       trust: { root: "genesis", genesis: GENESIS },
     });
 
@@ -217,20 +209,13 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
   });
 
   /**
-   * FOR-580, pinning the COSE path specifically: mcp-verify#27's two tests
-   * above only ever exercise the raw-payload retry, because
-   * `decodeCommittedGrant` used to swallow ANY `decodeForestrieGrantCose`
-   * failure and retry the same bytes as raw payload CBOR — which for a
-   * Sign1 four-tuple always failed with "must be a CBOR map", a message
-   * that names neither key. Built by decoding the golden committed grant,
-   * injecting the retired key into the embedded grant map, and wrapping it
-   * in the same Forestrie-Grant COSE Sign1 four-tuple
-   * `decodeForestrieGrantCose` reads: `[protected, unprotected, payload,
-   * signature]`, unprotected header label -65538 holding the embedded grant
-   * CBOR, payload the digest of it (`decode-forestrie-grant-cose.js` reads:
-   * no signature check happens anywhere in that decode — it is pure
-   * structure and a digest equality — so a signature need not verify, and
-   * empty bytes stand in for both the protected header and the signature).
+   * The COSE path: a Forestrie-Grant transparent statement (ADR-0072 D3, D5)
+   * holds its payload-form fields as a byte string at unprotected -65538, and
+   * the signed payload is their inner hash. `decodeForestrieGrantCose`
+   * reads exactly keys 1 to 6 at their fixed widths and refuses anything
+   * else, so a retired key 7 or 8 fails there and the failure must reach the
+   * caller as the COSE codec's own, not be swallowed and retried as a raw
+   * payload (which would only say "must be a CBOR map").
    */
   async function coseWrapCommittedGrant(
     mutate: (m: Map<number, unknown>) => void,
@@ -240,23 +225,30 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
       number,
       unknown
     >;
-    const withRetiredKey = new Map(decoded);
-    mutate(withRetiredKey);
-    const embedded = new Uint8Array(encodeCborDeterministic(withRetiredKey));
-    const payload = new Uint8Array(
-      await crypto.subtle.digest("SHA-256", embedded),
+    const fields = new Map(decoded);
+    mutate(fields);
+    const container = new Uint8Array(encodeCborDeterministic(fields));
+    const payload = await grantCommitmentHashFromGrant(
+      decodeGrantPayload(c.committedGrant),
     );
-    // HEADER_FORESTRIE_GRANT_V0 = -65538 (receipt-verify's
-    // forest-genesis-labels.ts); not re-exported from the package's public
-    // entry point, so pinned here by value.
-    const unprotected = new Map<number, unknown>([[-65538, embedded]]);
     return encodeCoseSign1Raw(
-      new Uint8Array(0),
-      unprotected,
+      new Uint8Array(encodeCborDeterministic(new Map([[1, -7]]))),
+      new Map<number, unknown>([[-65538, container]]),
       payload,
-      new Uint8Array(0),
+      new Uint8Array(64).fill(0x5a),
     );
   }
+
+  it("a COSE-wrapped committed grant verifies against the receipt, as the raw payload does", async () => {
+    const c = clean();
+    const committedGrant = await coseWrapCommittedGrant(() => {});
+    const result = await verifyGrantReceipt({
+      receipt: c.receipt,
+      committedGrant,
+      trust: { root: "genesis", genesis: GENESIS },
+    });
+    expect(result.ok).toBe(true);
+  });
 
   it("a COSE-wrapped committed grant carrying the retired key 7 (signer) fails on the COSE path", async () => {
     const c = clean();
@@ -267,20 +259,14 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant,
-      entryId: c.entryId,
       trust: { root: "genesis", genesis: GENESIS },
     });
 
     expect(result.ok).toBe(false);
     expect(result.stage).toBe("parse");
-    // The raw-payload retry's message reads "neither a Forestrie-Grant COSE
-    // Sign1 nor a raw grant payload"; this one names the COSE codec
-    // directly, proving `decodeCommittedGrant` did not swallow the COSE
-    // failure and retry these bytes as raw payload CBOR.
     expect(result.reason).toMatch(
-      /^committedGrant is a Forestrie-Grant COSE Sign1 but failed to decode:/,
+      /^committedGrant is a Forestrie-Grant COSE Sign1 but failed to decode \(grant_payload_mismatch\):/,
     );
-    expect(result.reason).toMatch(/keys 7 \(signer\) and 8 \(kind\)/);
   });
 
   it("a COSE-wrapped committed grant carrying the retired key 8 (kind) fails on the COSE path", async () => {
@@ -290,28 +276,35 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant,
-      entryId: c.entryId,
       trust: { root: "genesis", genesis: GENESIS },
     });
 
     expect(result.ok).toBe(false);
     expect(result.stage).toBe("parse");
     expect(result.reason).toMatch(
-      /^committedGrant is a Forestrie-Grant COSE Sign1 but failed to decode:/,
+      /^committedGrant is a Forestrie-Grant COSE Sign1 but failed to decode \(grant_payload_mismatch\):/,
     );
-    expect(result.reason).toMatch(/keys 7 \(signer\) and 8 \(kind\)/);
   });
 
-  it("a raw grant payload with no entryId is a clean parse failure naming the remedy", async () => {
+  /**
+   * A grant's log id is a UUID padded left (ADR-0076): a high half that is
+   * not zero is refused by every verifier (V43), so a statement's data-hash
+   * input, which begins `d2 84`, can never collide with a grant's pre-image.
+   */
+  it("a COSE-wrapped committed grant whose log id has a non-zero high half is refused", async () => {
     const c = clean();
+    const committedGrant = await coseWrapCommittedGrant((m) => {
+      const logId = (m.get(1) as Uint8Array).slice();
+      logId[0] = 0x01;
+      m.set(1, logId);
+    });
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
-      committedGrant: c.committedGrant,
+      committedGrant,
       trust: { root: "genesis", genesis: GENESIS },
     });
     expect(result.ok).toBe(false);
-    expect(result.stage).toBe("parse");
-    expect(result.reason).toMatch(/supply entryId/);
+    expect(result.reason).toMatch(/grant_payload_mismatch/);
   });
 
   it("never throws for any tamper variant at any of the two offline roots", async () => {
@@ -324,7 +317,6 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
           verifyGrantReceipt({
             receipt: c.receipt,
             committedGrant: c.committedGrant,
-            entryId: c.entryId,
             trust,
           }),
         ).resolves.toHaveProperty("stages");

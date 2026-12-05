@@ -22,14 +22,17 @@ import {
   KS256_CHAIN_ID,
   type Ks256Fixture,
 } from "./ks256-fixture.js";
+import { buildStatement } from "./receipt-01.js";
+import { statementEntryDigest } from "@forestrie/receipt-verify";
 
-const PAYLOAD = new TextEncoder().encode("a ks256-rooted statement");
+const STATEMENT = buildStatement(
+  new TextEncoder().encode("a ks256-rooted statement"),
+);
 
 async function payloadFixture(
   opts?: Parameters<typeof buildKs256Fixture>[1],
 ): Promise<Ks256Fixture> {
-  const inner = new Uint8Array(await crypto.subtle.digest("SHA-256", PAYLOAD));
-  return buildKs256Fixture(inner, opts);
+  return buildKs256Fixture(await statementEntryDigest(STATEMENT), opts);
 }
 
 function run(
@@ -39,8 +42,7 @@ function run(
 ) {
   return verifyReceipt({
     receipt: fx.receipt,
-    payload: PAYLOAD,
-    entryId: fx.entryId,
+    statement: STATEMENT,
     trust,
     ...(ks256Attestation !== undefined ? { ks256Attestation } : {}),
   });
@@ -247,7 +249,7 @@ describe("grant receipts", () => {
       decodeGrantPayload(committedGrant),
     );
     const fx = await buildKs256Fixture(inner, { contractRoot: true });
-    const base = { receipt: fx.receipt, committedGrant, entryId: fx.entryId };
+    const base = { receipt: fx.receipt, committedGrant };
     const without = await verifyGrantReceipt({
       ...base,
       trust: known(fx, true),
@@ -270,7 +272,6 @@ describe("attestation with an ES256 root", () => {
     const r = await verifyGrantReceipt({
       receipt: clean.receipt,
       committedGrant: clean.committedGrant,
-      entryId: clean.entryId,
       trust: { root: "genesis", genesis: GENESIS },
       ks256Attestation: encodedAttestationFor(fx),
     });

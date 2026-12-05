@@ -1,7 +1,7 @@
 /**
- * `verify --self` and the `verify_self` MCP tool, over a REAL bundle —
- * the frozen `test/fixtures/self-bundle/`
- * copied into a private, disposable directory.
+ * `verify --self` and the `verify_self` MCP tool, over a bundle built at run
+ * time (`test/core/self-bundle.ts`) and written into a private, disposable
+ * directory.
  *
  * A private directory rather than the real `fixtures/self/`: that path is
  * generated at release time and gitignored (docs/self-registration.md), so
@@ -14,7 +14,7 @@
  * test files' worker threads (each gets its own copy at spawn), so this is
  * safe even under parallel test execution.
  */
-import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -23,7 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer } from "../../src/node/server.js";
 import { readSelfFixture } from "../../src/node/fixtures.js";
 import { parseSelfRootFlag, runVerifySelf } from "../../src/node/self-cli.js";
-import { SELF_BUNDLE_DIR } from "../core/self-bundle.js";
+import { SELF_PROVENANCE, buildSelfBundle } from "../core/self-bundle.js";
 
 const ENV_VAR = "MCP_VERIFY_SELF_FIXTURES_DIR";
 
@@ -56,15 +56,20 @@ describe("verify --self / verify_self — the bundle is absent", () => {
   });
 });
 
-describe("verify --self / verify_self — the bundle is populated from the frozen copy", () => {
+describe("verify --self / verify_self — the bundle is populated from a run-time bundle", () => {
   let dir: string;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "mcp-verify-self-bundle-"));
-    for (const name of readdirSync(SELF_BUNDLE_DIR)) {
-      if (name === "PROVENANCE.md") continue; // not part of the generated bundle
-      cpSync(join(SELF_BUNDLE_DIR, name), join(dir, name));
-    }
+    const bundle = await buildSelfBundle();
+    writeFileSync(join(dir, "provenance.json"), bundle.provenanceJson);
+    writeFileSync(join(dir, "statement.cose"), bundle.statementCose);
+    writeFileSync(join(dir, "receipt.cbor"), bundle.receipt);
+    writeFileSync(join(dir, "genesis.cbor"), bundle.genesis);
+    writeFileSync(
+      join(dir, "log-key.xy.b64"),
+      Buffer.from(bundle.logKeyXy).toString("base64"),
+    );
     process.env[ENV_VAR] = dir;
   });
 
@@ -81,7 +86,7 @@ describe("verify --self / verify_self — the bundle is populated from the froze
     expect(text).toContain("verify-self: PASS");
     expect(text).toContain("root=known-log-key");
     expect(text).toContain("self_chain_not_walked");
-    expect(text).toContain("@forestrie/mcp-verify@0.2.0");
+    expect(text).toContain(`@forestrie/mcp-verify@${SELF_PROVENANCE.version}`);
   });
 
   it("runVerifySelf --root genesis is honoured: exits 1 with delegation_invalid, and says why", async () => {

@@ -17,7 +17,6 @@ export interface SelfRegisterProvenance {
 
 export interface SelfRegisterResult {
   outDir: string;
-  entryId: string;
   provenance: SelfRegisterProvenance;
 }
 

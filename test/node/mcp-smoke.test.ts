@@ -16,11 +16,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createServer } from "../../src/node/server.js";
-import {
-  goldenCommittedGrant,
-  goldenEntryId,
-  readFixture,
-} from "../../src/node/fixtures.js";
+import { goldenCommittedGrant, readFixture } from "../../src/node/fixtures.js";
+import { buildSelfBundle } from "../core/self-bundle.js";
 import { TOOL_NAMES, verifyOutputShape } from "../../src/node/tools.js";
 
 const repoRoot = new URL("../../", import.meta.url).pathname;
@@ -127,18 +124,15 @@ async function readResource(
 }
 
 describe("tools/call driven from bundled resources only (nothing the client holds)", () => {
-  it("verify_grant_receipt reaches PASS from golden/{grant-receipt,committed-grant,entry-id,grant-genesis}", async () => {
+  it("verify_grant_receipt reaches PASS from golden/{grant-receipt,committed-grant,grant-genesis}", async () => {
     const receipt = await readResource("golden/grant-receipt.cbor");
     const committedGrant = await readResource("golden/committed-grant.cbor");
-    const entryId = await readResource("golden/entry-id.txt");
     const genesis = await readResource("golden/grant-genesis.cbor");
-    if (!("text" in entryId)) throw new Error("entry id is text");
     const res = await client.callTool({
       name: "verify_grant_receipt",
       arguments: {
         receipt,
         committedGrant,
-        entryId: entryId.text,
         trust: { root: "genesis", genesis },
       },
     });
@@ -152,78 +146,29 @@ describe("tools/call driven from bundled resources only (nothing the client hold
     // The derived resource is byte-identical to the in-process rebuild.
     if (!("b64" in committedGrant)) throw new Error("grant is a blob");
     expect(committedGrant.b64).toBe(b64(goldenCommittedGrant()));
-    expect(entryId.text).toBe(goldenEntryId());
   });
 
-  it("verify_receipt over lane-a/{receipt,statement,entry-id,accumulator} passes with split-view ok — an accumulator root, offline, against a real anchor", async () => {
-    const receipt = await readResource("lane-a/receipt.cbor");
-    const payload = await readResource("lane-a/statement.cose");
-    const entryId = await readResource("lane-a/entry-id.txt");
-    const accumulator = await readResource("lane-a/accumulator.cbor");
-    if (!("text" in entryId)) throw new Error("entry id is text");
+  /**
+   * A statement receipt, built at run time (the -01 bundle cannot be
+   * recaptured from a lane yet): `statement` is the Signed Statement as
+   * registered, and no entry id is taken, because the idtimestamp and MMR
+   * index come from the receipt.
+   */
+  it("verify_receipt takes the statement and no entry id, and passes at known-log-key", async () => {
+    const bundle = await buildSelfBundle();
     const res = await client.callTool({
       name: "verify_receipt",
       arguments: {
-        receipt,
-        payload,
-        entryId: entryId.text,
-        trust: { root: "known-accumulator", accumulator },
+        receipt: { b64: b64(bundle.receipt) },
+        statement: { b64: b64(bundle.statementCose) },
+        trust: {
+          root: "known-log-key",
+          keyXy: { b64: b64(bundle.logKeyXy) },
+        },
       },
     });
     expect(res.isError).toBeFalsy();
-    const r = res.structuredContent as {
-      ok: boolean;
-      root: string;
-      questions: Record<string, { status: string }>;
-      anchor?: {
-        anchored: boolean;
-        matchedPeak: number | null;
-        anchoredSize: number | string;
-      };
-    };
-    expect(r.ok).toBe(true);
-    expect(r.root).toBe("known-accumulator");
-    expect(r.questions["split-view"]?.status).toBe("ok");
-    expect(r.anchor?.anchored).toBe(true);
-    expect(r.anchor?.matchedPeak).not.toBeNull();
-    expect(String(r.anchor?.anchoredSize)).toBe("11");
-    expect((res.content as { text: string }[])[0]?.text).toContain(
-      "verify: PASS · root=known-accumulator · sealing ok, split-view ok",
-    );
-  });
-
-  it("the same lane-a receipt under known-log-key passes, and under genesis reports delegation_invalid", async () => {
-    const receipt = await readResource("lane-a/receipt.cbor");
-    const payload = await readResource("lane-a/statement.cose");
-    const entryId = await readResource("lane-a/entry-id.txt");
-    const keyXy = await readResource("lane-a/log-key.xy.b64");
-    const genesis = await readResource("lane-a/genesis.cbor");
-    if (!("text" in entryId) || !("text" in keyXy)) throw new Error("text");
-    const underKey = await client.callTool({
-      name: "verify_receipt",
-      arguments: {
-        receipt,
-        payload,
-        entryId: entryId.text,
-        trust: { root: "known-log-key", keyXy: { b64: keyXy.text.trim() } },
-      },
-    });
-    expect((underKey.structuredContent as { ok: boolean }).ok).toBe(true);
-    const underGenesis = await client.callTool({
-      name: "verify_receipt",
-      arguments: {
-        receipt,
-        payload,
-        entryId: entryId.text,
-        trust: { root: "genesis", genesis },
-      },
-    });
-    const g = underGenesis.structuredContent as {
-      ok: boolean;
-      reason: string;
-    };
-    expect(g.ok).toBe(false);
-    expect(g.reason).toBe("delegation_invalid");
+    expect((res.structuredContent as { ok: boolean }).ok).toBe(true);
   });
 
   it("the burial chain's root key is offered as base64 and folds the chain (peak not found: the bundle ships no leaf preimage)", async () => {
@@ -245,7 +190,6 @@ describe("tools/call driven from bundled resources only (nothing the client hold
       arguments: {
         receipt,
         committedGrant: await readResource("golden/committed-grant.cbor"),
-        entryId: goldenEntryId(),
         trust: {
           root: "checkpoint-chain",
           checkpoints,
@@ -267,20 +211,12 @@ describe("tools/call driven from bundled resources only (nothing the client hold
 });
 
 describe("resources/list", () => {
-  it("offers the derived golden inputs and the lane-A bundle", async () => {
+  it("offers the derived golden inputs", async () => {
     const { resources } = await client.listResources();
     const uris = resources.map((r) => r.uri);
     for (const rel of [
       "golden/committed-grant.cbor",
-      "golden/entry-id.txt",
       "golden/burial/public-key.xy.b64",
-      "lane-a/manifest.json",
-      "lane-a/receipt.cbor",
-      "lane-a/statement.cose",
-      "lane-a/entry-id.txt",
-      "lane-a/log-key.xy.b64",
-      "lane-a/genesis.cbor",
-      "lane-a/accumulator.cbor",
     ]) {
       expect(uris).toContain(`forestrie://fixtures/${rel}`);
     }
@@ -326,7 +262,6 @@ describe("tools/call — a real verification over the bundled fixtures", () => {
       arguments: {
         receipt: { b64: b64(readFixture("golden/grant-receipt.cbor")) },
         committedGrant: { b64: b64(goldenCommittedGrant()) },
-        entryId: goldenEntryId(),
         trust: {
           root: "genesis",
           genesis: { b64: b64(readFixture("golden/grant-genesis.cbor")) },
@@ -352,7 +287,6 @@ describe("tools/call — a real verification over the bundled fixtures", () => {
       arguments: {
         receipt: { b64: b64(readFixture("golden/grant-receipt.cbor")) },
         committedGrant: { b64: b64(goldenCommittedGrant()) },
-        entryId: goldenEntryId(),
         trust: {
           root: "genesis",
           genesis: { b64: b64(readFixture("golden/grant-genesis.cbor")) },
@@ -372,7 +306,7 @@ describe("tools/call — a real verification over the bundled fixtures", () => {
       },
     });
     const structured = res.structuredContent as { byteLength: number };
-    expect(structured.byteLength).toBe(118);
+    expect(structured.byteLength).toBe(133);
     const content = res.content as { text: string }[];
     expect(content[0]?.text).toContain("NOT verified");
   });
@@ -383,7 +317,6 @@ describe("tools/call — a real verification over the bundled fixtures", () => {
       arguments: {
         receipt: { base64: b64(readFixture("golden/grant-receipt.cbor")) },
         committedGrant: { base64: b64(goldenCommittedGrant()) },
-        entryId: goldenEntryId(),
         trust: {
           root: "genesis",
           genesis: { base64: b64(readFixture("golden/grant-genesis.cbor")) },
@@ -400,7 +333,6 @@ describe("tools/call — a real verification over the bundled fixtures", () => {
       arguments: {
         receipt: { bytes: "AAAA" },
         committedGrant: { b64: b64(goldenCommittedGrant()) },
-        entryId: goldenEntryId(),
         trust: { root: "known-log-key", keyXy: { hex: "00" } },
       },
     });
@@ -419,7 +351,6 @@ describe("tools/call — a real verification over the bundled fixtures", () => {
       arguments: {
         receipt: { b64: "AAAA" },
         payload: { b64: "AAAA" },
-        entryId: goldenEntryId(),
         trust: { root: "nope" },
       },
     });
@@ -467,7 +398,6 @@ describe("tools/call — a real verification over the bundled fixtures", () => {
       arguments: {
         receipt: { b64: b64(readFixture("golden/grant-receipt.cbor")) },
         committedGrant: { b64: b64(goldenCommittedGrant()) },
-        entryId: goldenEntryId(),
         trust: { root: "known-accumulator", accumulator: { b64: "AQIDBA==" } },
       },
     });
@@ -499,20 +429,21 @@ describe("tools/call — a real verification over the bundled fixtures", () => {
     expect(content[0]?.text).toContain("input error");
   });
 
-  it("a schema-invalid entryId is rejected by the SDK before our code runs", async () => {
+  it("a verify_receipt call with the removed `payload` input is rejected: `statement` is required", async () => {
+    const bundle = await buildSelfBundle();
     const res = await client.callTool({
-      name: "verify_grant_receipt",
+      name: "verify_receipt",
       arguments: {
-        receipt: { b64: b64(readFixture("golden/grant-receipt.cbor")) },
-        committedGrant: { b64: b64(goldenCommittedGrant()) },
-        entryId: "NOT-HEX",
+        receipt: { b64: b64(bundle.receipt) },
+        payload: { b64: b64(bundle.statementCose) },
         trust: {
-          root: "genesis",
-          genesis: { b64: b64(readFixture("golden/grant-genesis.cbor")) },
+          root: "known-log-key",
+          keyXy: { b64: b64(bundle.logKeyXy) },
         },
       },
     });
     expect(res.isError).toBe(true);
+    expect(JSON.stringify(res.content)).toMatch(/statement/);
   });
 
   /**

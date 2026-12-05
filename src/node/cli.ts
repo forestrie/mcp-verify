@@ -39,7 +39,8 @@ import { createServer } from "./server.js";
 /** One line per tool in `--help`, generated from the list the server
  *  registers from so the two cannot drift; the summaries are this file's. */
 const TOOL_SUMMARIES: Record<ToolName, string> = {
-  verify_receipt: "payload receipt + exact payload + entry id + trust root",
+  verify_receipt:
+    "statement receipt + the Signed Statement as registered + trust root",
   verify_grant_receipt: "grant receipt + committed grant + trust root",
   verify_self: "this package's own release-time self-registration",
   decode_receipt: "CBOR to JSON. No verification.",
