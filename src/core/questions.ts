@@ -311,10 +311,12 @@ function appendAuthority(input: QuestionsInput): QuestionAnswer {
 /**
  * `attribution` — who was authorised to sign THIS leaf?
  *
- * Answered from the leaf bytes on the endorsed-leaf path: the leaf commits
- * `SHA-256(idtimestamp ‖ SHA-256(payload))`, so a passing binding stage says
- * the exact bytes you hold were sequenced at the exact idtimestamp you
- * claimed. Nothing weaker, and nothing stronger.
+ * Answered from the leaf bytes on the endorsed-leaf path: under draft -01
+ * (ADR-0072 D2) the leaf commits the statement's entry-digest, the data-hash
+ * of the strict envelope (protected header and payload; the unprotected
+ * header is ignored, ADR-0077 D4), at the idtimestamp the receipt's
+ * ts-leaf-data holds (D1). A passing binding stage says exactly that.
+ * Nothing weaker, and nothing stronger.
  */
 function attribution(input: QuestionsInput): QuestionAnswer {
   if (input.entryRefused === true) {
@@ -332,11 +334,11 @@ function attribution(input: QuestionsInput): QuestionAnswer {
   return input.ok
     ? answer(
         "ok",
-        "the leaf commits these exact bytes at this exact idtimestamp",
+        "the leaf commits this statement's entry-digest (protected header and payload; the unprotected header is ignored) at the idtimestamp the receipt holds",
       )
     : answer(
         "failed",
-        "the leaf does not commit these bytes at this idtimestamp",
+        "the leaf does not commit this statement's entry-digest at the idtimestamp the receipt holds",
       );
 }
 
@@ -471,7 +473,7 @@ export function diagnosticsFor(input: QuestionsInput): Diagnostic[] {
     out.push({
       code: "grant_authority_not_checked_for_payload_receipt",
       message:
-        "verify_receipt proves that these payload bytes were sequenced at this idtimestamp. " +
+        "verify_receipt proves that this statement's entry-digest (protected header and payload; the unprotected header is ignored) was sequenced at the idtimestamp the receipt holds. " +
         "It does not check that whoever registered them held a grant to write to this log; " +
         "that is verify_grant_receipt's question.",
     });

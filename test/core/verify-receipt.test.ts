@@ -37,6 +37,10 @@ describe("verifyReceipt — a Signed Statement and its -01 receipt", () => {
     const r = await verifyReceipt({ receipt, statement, trust });
     expect(r.ok).toBe(true);
     expect(r.stage).toBe("binding");
+    // The verdict names what the leaf commits (the entry-digest, D2), not
+    // the whole statement, and says the unprotected header is ignored (D4).
+    expect(r.questions.attribution.note).toContain("entry-digest");
+    expect(r.questions.attribution.note).toContain("unprotected header");
   });
 
   it("the tag on the statement does not change its entry-digest (D2)", async () => {
