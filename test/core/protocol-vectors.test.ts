@@ -7,8 +7,7 @@
  *
  * The verdict for a row is the vector's `expect`, read from the file. The only
  * thing mapped here is where this package reports it: an envelope refusal is
- * the binding stage's reason, and a grant refusal is a parse-stage input
- * failure that names the reason.
+ * the binding stage's reason, and a grant refusal is the same.
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";

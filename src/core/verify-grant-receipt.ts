@@ -114,8 +114,9 @@ function requireOneReceiptAt394(bytes: Uint8Array): void {
     receipts.length !== 1 ||
     !(receipts[0] instanceof Uint8Array)
   ) {
-    throw new VerifyInputError(
-      `committedGrant is refused (receipt_count): label 394 must hold exactly one receipt as a byte string, found ${
+    throw new ReceiptRefusal(
+      "receipt_count",
+      `label 394 must hold exactly one receipt as a byte string, found ${
         Array.isArray(receipts) ? `${receipts.length} items` : "a non-array"
       }`,
     );
@@ -129,10 +130,10 @@ async function decodeCommittedGrant(bytes: Uint8Array): Promise<Grant> {
       requireOneReceiptAt394(bytes);
       return grant;
     } catch (err) {
-      if (err instanceof VerifyInputError) throw err;
-      const reason = err instanceof ReceiptRefusal ? ` (${err.reason})` : "";
+      // A refusal is the grant's verdict, reported by the caller by reason.
+      if (err instanceof ReceiptRefusal) throw err;
       throw new VerifyInputError(
-        `committedGrant is a Forestrie-Grant COSE Sign1 but failed to decode${reason}: ${
+        `committedGrant is a Forestrie-Grant COSE Sign1 but failed to decode: ${
           err instanceof Error ? err.message : String(err)
         }`,
       );
@@ -155,9 +156,9 @@ async function decodeCommittedGrant(bytes: Uint8Array): Promise<Grant> {
   try {
     await grantFieldsInnerHash(bytes);
   } catch (err) {
-    const reason = err instanceof ReceiptRefusal ? ` (${err.reason})` : "";
+    if (err instanceof ReceiptRefusal) throw err;
     throw new VerifyInputError(
-      `committedGrant is a raw grant payload but its fields are refused${reason}: ${
+      `committedGrant is a raw grant payload but its fields are refused: ${
         err instanceof Error ? err.message : String(err)
       }`,
     );
@@ -194,6 +195,18 @@ export async function verifyGrantReceipt(
     // trace when the committed grant is missing, even under --json.
     if (err instanceof VerifyInputError) {
       return inputFailureResult(root, "grant", err.message);
+    }
+    // The grant is refused by the field rules (ADR-0076) or the receipt
+    // count: the receipt was never read, so only the reason is reported,
+    // as the statement path reports an envelope refusal.
+    if (err instanceof ReceiptRefusal) {
+      return assembleResult({
+        root,
+        kind: "grant",
+        result: { ok: false, stage: "binding", reason: err.reason },
+        detachedPayload,
+        detail: err.message,
+      });
     }
     throw err;
   }
@@ -296,6 +309,18 @@ export async function verifyGrantReceipt(
   } catch (err) {
     if (err instanceof VerifyInputError) {
       return inputFailureResult(root, "grant", err.message);
+    }
+    // The grant is refused by the field rules (ADR-0076) or the receipt
+    // count: the receipt was never read, so only the reason is reported,
+    // as the statement path reports an envelope refusal.
+    if (err instanceof ReceiptRefusal) {
+      return assembleResult({
+        root,
+        kind: "grant",
+        result: { ok: false, stage: "binding", reason: err.reason },
+        detachedPayload,
+        detail: err.message,
+      });
     }
     throw err;
   }

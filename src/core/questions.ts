@@ -291,6 +291,12 @@ function appendAuthority(input: QuestionsInput): QuestionAnswer {
       "verify_receipt checks a payload leaf and walks no grant chain; use verify_grant_receipt for the append-authority question",
     );
   }
+  if (input.entryRefused === true) {
+    return answer(
+      "failed",
+      "the grant you supplied is refused by the field rules",
+    );
+  }
   if (input.stage === "parse") {
     return answer(
       NOT_ANSWERED,

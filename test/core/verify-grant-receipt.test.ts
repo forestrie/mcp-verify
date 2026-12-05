@@ -15,7 +15,11 @@ import {
   encodeCoseSign1Raw,
 } from "@forestrie/encoding";
 import { grantCommitmentHashFromGrant } from "@forestrie/receipt-verify";
-import { verifyGrantReceipt, VERIFIER } from "../../src/core/index.js";
+import {
+  verifyGrantReceipt,
+  VERIFIER,
+  type VerifyResult,
+} from "../../src/core/index.js";
 import {
   BURIAL_MANIFEST,
   GOLDEN_MANIFEST,
@@ -39,6 +43,21 @@ const pkg = JSON.parse(readFileSync(`${repoRoot}package.json`, "utf8")) as {
 const KEY_XY = fromHex(GOLDEN_MANIFEST.grantDataHex);
 
 const clean = () => grantCases()[0]!;
+
+/** A grant refused by the field rules: the reason alone, nothing before it ran. */
+function expectGrantRefused(result: VerifyResult): void {
+  expect(result.ok).toBe(false);
+  expect(result.stage).toBe("binding");
+  expect(result.reason).toBe("grant_payload_mismatch");
+  expect(result.stages.map((r) => [r.stage, r.status])).toEqual([
+    ["parse", "skipped"],
+    ["signature", "skipped"],
+    ["inclusion", "skipped"],
+    ["binding", "failed"],
+  ]);
+  expect(result.questions["append-authority"].status).toBe("failed");
+  expect(result.questions.sealing.status).toBe("not_answered_by_this_root");
+}
 
 describe("verifyGrantReceipt — the frozen receipt against the frozen genesis", () => {
   it("verifies at the genesis root", async () => {
@@ -348,10 +367,7 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     });
 
     expect(result.ok).toBe(false);
-    expect(result.stage).toBe("parse");
-    expect(result.reason).toMatch(
-      /^committedGrant is a Forestrie-Grant COSE Sign1 but failed to decode \(grant_payload_mismatch\):/,
-    );
+    expectGrantRefused(result);
   });
 
   it("a COSE-wrapped committed grant carrying the retired key 8 (kind) fails on the COSE path", async () => {
@@ -365,10 +381,7 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     });
 
     expect(result.ok).toBe(false);
-    expect(result.stage).toBe("parse");
-    expect(result.reason).toMatch(
-      /^committedGrant is a Forestrie-Grant COSE Sign1 but failed to decode \(grant_payload_mismatch\):/,
-    );
+    expectGrantRefused(result);
   });
 
   /**
@@ -394,9 +407,8 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
         trust: { root: "genesis", genesis: GENESIS },
       });
       expect(result.ok).toBe(false);
-      expect(result.stage).toBe("parse");
-      expect(result.reason).toMatch(/\(grant_payload_mismatch\)/);
-      expect(result.reason).toMatch(
+      expectGrantRefused(result);
+      expect(result.detail).toMatch(
         new RegExp(`key ${key} is not a UUID left-padded with zeros`),
       );
     },
@@ -447,9 +459,8 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
         trust: { root: "genesis", genesis: GENESIS },
       });
       expect(result.ok).toBe(false);
-      expect(result.stage).toBe("parse");
-      expect(result.reason).toMatch(/\(grant_payload_mismatch\)/);
-      expect(result.reason).toMatch(message);
+      expectGrantRefused(result);
+      expect(result.detail).toMatch(message);
     },
   );
 

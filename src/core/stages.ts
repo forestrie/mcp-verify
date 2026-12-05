@@ -54,6 +54,10 @@ const ENTRY_REFUSAL_REASONS: ReadonlySet<string> = new Set([
   "protected_header_invalid",
   "webauthn_entry_unsupported",
   "endorsement_invalid",
+  // A committed grant refused by the field rules (ADR-0076) or its receipt
+  // count, in `verify_grant_receipt`.
+  "grant_payload_mismatch",
+  "receipt_count",
 ]);
 
 /** Did this result refuse the statement at the envelope? */
