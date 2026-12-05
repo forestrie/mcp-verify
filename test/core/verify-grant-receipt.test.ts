@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  CborTag,
   decodeCborDeterministic,
   decodeGrantPayload,
   encodeCborDeterministic,
@@ -249,6 +250,59 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     });
     expect(result.ok).toBe(true);
   });
+
+  /**
+   * ADR-0072 D4 and ADR-0077: a Signed Statement's unprotected header is read
+   * in any key order, so a holder that appends the 394 receipt after -65538
+   * (or writes it first) still holds a conformant transparent grant. The
+   * COSE-versus-raw choice must not depend on that header's key order.
+   */
+  it.each([
+    ["394 after -65538", false],
+    ["394 before -65538", true],
+  ])(
+    "a COSE grant carrying a 394 receipt, %s, is still read as COSE",
+    async (_name, receiptFirst) => {
+      const c = clean();
+      const inner = await coseWrapCommittedGrant(() => {});
+      const decoded = decodeCborDeterministic(inner);
+      const parts = (
+        decoded instanceof CborTag ? decoded.value : decoded
+      ) as unknown[];
+      const fields = (parts[1] as Map<number, unknown>).get(-65538);
+      // Not the generic decode of the whole item: the unprotected header is
+      // written by hand, in the order under test.
+      const enc = (v: unknown) => new Uint8Array(encodeCborDeterministic(v));
+      const entries = [
+        [enc(-65538), enc(fields)],
+        [enc(394), enc([c.receipt])],
+      ];
+      if (receiptFirst) entries.reverse();
+      const unprotected = [new Uint8Array([0xa2]), ...entries.flat()];
+      const all = [
+        new Uint8Array([0xd2, 0x84]),
+        enc(parts[0]),
+        ...unprotected,
+        enc(parts[2]),
+        enc(parts[3]),
+      ];
+      const committedGrant = new Uint8Array(
+        all.reduce((n, a) => n + a.length, 0),
+      );
+      let at = 0;
+      for (const a of all) {
+        committedGrant.set(a, at);
+        at += a.length;
+      }
+      const result = await verifyGrantReceipt({
+        receipt: c.receipt,
+        committedGrant,
+        trust: { root: "genesis", genesis: GENESIS },
+      });
+      expect(result.reason).toBeUndefined();
+      expect(result.ok).toBe(true);
+    },
+  );
 
   it("a COSE-wrapped committed grant carrying the retired key 7 (signer) fails on the COSE path", async () => {
     const c = clean();

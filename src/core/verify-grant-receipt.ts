@@ -25,12 +25,7 @@ import {
   type ReceiptVerifyResult,
   type RootVerifyKey,
 } from "@forestrie/receipt-verify";
-import {
-  CborTag,
-  decodeCborDeterministic,
-  decodeGrantPayload,
-  type Grant,
-} from "@forestrie/encoding";
+import { decodeGrantPayload, type Grant } from "@forestrie/encoding";
 import type { VerifyResult } from "./result.js";
 import type { TrustRoot } from "./root.js";
 import {
@@ -69,23 +64,22 @@ export type VerifyGrantReceiptInput = {
 };
 
 /**
- * Does the top-level CBOR item have Forestrie-Grant COSE Sign1's shape — a
- * 4-element array? A raw grant payload is always a CBOR map
- * (`grant-codec.ts`'s `encodeGrantPayload` emits one), so an array of 4 can
- * only ever be a Sign1 four-tuple, never raw payload CBOR wearing COSE's
- * clothes. Used to decide whether a
+ * Does the top-level CBOR item have Forestrie-Grant COSE Sign1's shape: a
+ * 4-element array (head byte 0x84), tag 18 or not (`0xd2 0x84`)? A raw grant
+ * payload is always a CBOR map (`grant-codec.ts`'s `encodeGrantPayload`
+ * emits one), so an array of 4 can only ever be a Sign1 four-tuple, never
+ * raw payload CBOR wearing COSE's clothes. Used to decide whether a
  * `decodeForestrieGrantCose` failure is real (the bytes claimed to be COSE
  * and were not valid) or just a sign the bytes were never COSE to begin with.
+ *
+ * The test reads the head bytes and does not decode the item. A transparent
+ * grant's unprotected header is read in any key order (ADR-0072 D4,
+ * ADR-0077), so a deterministic decode of the whole item would send a
+ * conformant grant, whose 394 receipt follows -65538, down the raw path.
  */
 function looksLikeForestrieGrantCose(bytes: Uint8Array): boolean {
-  try {
-    let raw: unknown = decodeCborDeterministic(bytes);
-    // A transparent grant is a Signed Statement, tag 18 or not (ADR-0072 D2).
-    if (raw instanceof CborTag && raw.tag === 18) raw = raw.value;
-    return Array.isArray(raw) && raw.length === 4;
-  } catch {
-    return false;
-  }
+  if (bytes[0] === 0x84) return true;
+  return bytes[0] === 0xd2 && bytes[1] === 0x84;
 }
 
 /**
