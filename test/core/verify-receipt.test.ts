@@ -41,6 +41,7 @@ describe("verifyReceipt — a Signed Statement and its -01 receipt", () => {
     // the whole statement, and says the unprotected header is ignored (D4).
     expect(r.questions.attribution.note).toContain("entry-digest");
     expect(r.questions.attribution.note).toContain("unprotected header");
+    expect(r.questions.attribution.note).toContain("signature");
   });
 
   it("the tag on the statement does not change its entry-digest (D2)", async () => {

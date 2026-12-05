@@ -317,14 +317,21 @@ function appendAuthority(input: QuestionsInput): QuestionAnswer {
 /**
  * `attribution` — who was authorised to sign THIS leaf?
  *
- * Answered from the leaf bytes on the endorsed-leaf path: under draft -01
- * (ADR-0072 D2) the leaf commits the statement's entry-digest, the data-hash
- * of the strict envelope (protected header and payload; the unprotected
- * header is ignored, ADR-0077 D4), at the idtimestamp the receipt's
- * ts-leaf-data holds (D1). A passing binding stage says exactly that.
- * Nothing weaker, and nothing stronger.
+ * Answered from the leaf bytes on the endorsed-leaf path, and the leaf
+ * commits different things by input kind (ADR-0072 D2, D3):
+ *
+ * - a statement: the entry-digest, the data-hash of the strict envelope
+ *   (protected header, payload and signature; the unprotected header is
+ *   ignored, ADR-0077 D4);
+ * - a grant: the inner hash of its packed `-65538` fields (D3). Its protected
+ *   header and the owner's signature are neither committed nor checked here.
+ *
+ * Both commit at the idtimestamp the receipt's ts-leaf-data holds (D1). A
+ * passing binding stage says exactly that. Nothing weaker, and nothing
+ * stronger.
  */
 function attribution(input: QuestionsInput): QuestionAnswer {
+  const grant = input.kind === "grant";
   if (input.entryRefused === true) {
     return answer(
       "failed",
@@ -337,10 +344,21 @@ function attribution(input: QuestionsInput): QuestionAnswer {
       "the receipt did not decode, so nothing was bound to anything",
     );
   }
+  if (grant) {
+    return input.ok
+      ? answer(
+          "ok",
+          "the leaf commits the inner hash of this grant's -65538 fields (ADR-0072 D3) at the idtimestamp the receipt holds; the owner signature and the rest of the grant envelope are neither committed nor checked here",
+        )
+      : answer(
+          "failed",
+          "the leaf does not commit the inner hash of this grant's -65538 fields at the idtimestamp the receipt holds",
+        );
+  }
   return input.ok
     ? answer(
         "ok",
-        "the leaf commits this statement's entry-digest (protected header and payload; the unprotected header is ignored) at the idtimestamp the receipt holds",
+        "the leaf commits this statement's entry-digest (protected header, payload and signature; the unprotected header is ignored) at the idtimestamp the receipt holds",
       )
     : answer(
         "failed",
@@ -479,7 +497,7 @@ export function diagnosticsFor(input: QuestionsInput): Diagnostic[] {
     out.push({
       code: "grant_authority_not_checked_for_payload_receipt",
       message:
-        "verify_receipt proves that this statement's entry-digest (protected header and payload; the unprotected header is ignored) was sequenced at the idtimestamp the receipt holds. " +
+        "verify_receipt proves that this statement's entry-digest (protected header, payload and signature; the unprotected header is ignored) was sequenced at the idtimestamp the receipt holds. " +
         "It does not check that whoever registered them held a grant to write to this log; " +
         "that is verify_grant_receipt's question.",
     });

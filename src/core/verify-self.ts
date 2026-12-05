@@ -155,14 +155,14 @@ function selfAttribution(
       note:
         "the statement's ES256 signature verifies under log-key.xy.b64 (the " +
         "log owner's key), its signed payload is byte-for-byte this " +
-        "provenance.json, and the receipt commits exactly these statement " +
-        "bytes at the position its ts-leaf-data names",
+        "provenance.json, and the receipt commits this statement's " +
+        "entry-digest at the position its ts-leaf-data names",
     };
   }
   const problems: string[] = [];
   if (base.status !== "ok") {
     problems.push(
-      "the receipt does not commit these statement bytes at the position its ts-leaf-data names",
+      "the receipt does not commit this statement's entry-digest at the position its ts-leaf-data names",
     );
   }
   if (statementSignature !== "ok") {

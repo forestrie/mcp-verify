@@ -22,7 +22,8 @@ export const STAGE_NARRATION: Record<ReceiptVerifyStage, string> = {
   parse: "receipt COSE decodes; genesis trust root loads (ES256 or KS256)",
   signature: "checkpoint signature verifies under the genesis trust key",
   inclusion: "proof path recomputes the checkpoint peak",
-  binding: "leaf commits the payload (SHA-256) at the receipt idtimestamp",
+  binding:
+    "leaf commits the entry-digest (SHA-256) at the receipt idtimestamp",
 };
 
 export const KNOWN_KEY_PARSE_REASON =

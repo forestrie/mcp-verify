@@ -76,6 +76,11 @@ describe("verifyGrantReceipt — the frozen receipt against the frozen genesis",
       { stage: "inclusion", status: "ok" },
       { stage: "binding", status: "ok" },
     ]);
+    // A grant's leaf commits only its -65538 fields (D3): the note must not
+    // claim the protected header or the owner signature is bound.
+    const note = result.questions.attribution.note ?? "";
+    expect(note).toContain("-65538");
+    expect(note).not.toContain("protected header");
   });
 
   /**
