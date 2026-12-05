@@ -136,6 +136,23 @@ describe("the transparent grant vectors, through verify_grant_receipt", () => {
     } else {
       expect(result.ok).toBe(false);
       expect(result.reason).toContain(row.expect.reason);
+      // The explanation follows the reason: a field-rule refusal is not an
+      // envelope refusal, and a receipt-count refusal is neither.
+      const cause: Record<string, string> = {
+        grant_payload_mismatch: "field rules",
+        receipt_count: "receipt count",
+      };
+      const want = cause[row.expect.reason];
+      if (want !== undefined) {
+        for (const q of [
+          "append-authority",
+          "attribution",
+          "sealing",
+        ] as const) {
+          expect(result.questions[q].note, q).toContain(want);
+          expect(result.questions[q].note, q).not.toContain("envelope");
+        }
+      }
     }
   });
 });

@@ -148,8 +148,25 @@ function chainUnboundNote(root: RootName): string {
 
 const NOT_ANSWERED: QuestionStatus = "not_answered_by_this_root";
 
-const ENTRY_REFUSED_NOTE =
-  "the statement was refused at the envelope before the receipt was read, so no signature or peak was evaluated";
+/**
+ * What an entry was refused for, keyed on the reason and the input kind: a
+ * grant is refused by the field rules (`grant_payload_mismatch`, ADR-0076) or
+ * for its receipt count, a statement or a grant's envelope by the D2 rules.
+ */
+function refusedFor(input: QuestionsInput): string {
+  const noun = input.kind === "grant" ? "grant" : "statement";
+  if (input.reason === "grant_payload_mismatch") {
+    return `the ${noun} was refused by the field rules`;
+  }
+  if (input.reason === "receipt_count") {
+    return `the ${noun} was refused for its receipt count`;
+  }
+  return `the ${noun} was refused at the envelope`;
+}
+
+function entryRefusedNote(input: QuestionsInput): string {
+  return `${refusedFor(input)} before the receipt was read, so no signature or peak was evaluated`;
+}
 
 const ROOT_ANCHOR_NOTE: Record<RootName, string> = {
   genesis: "trust root derived from the log's genesis document",
@@ -175,7 +192,7 @@ function answer(status: QuestionStatus, note: string): QuestionAnswer {
  */
 function sealing(input: QuestionsInput): QuestionAnswer {
   if (input.entryRefused === true) {
-    return answer(NOT_ANSWERED, ENTRY_REFUSED_NOTE);
+    return answer(NOT_ANSWERED, entryRefusedNote(input));
   }
   const anchoredRoot = rootAnswersSplitView(input.root);
   if (
@@ -250,7 +267,7 @@ function sealing(input: QuestionsInput): QuestionAnswer {
  */
 function splitView(input: QuestionsInput): QuestionAnswer {
   if (input.entryRefused === true) {
-    return answer(NOT_ANSWERED, ENTRY_REFUSED_NOTE);
+    return answer(NOT_ANSWERED, entryRefusedNote(input));
   }
   if (!rootAnswersSplitView(input.root)) {
     return answer(
@@ -294,7 +311,7 @@ function appendAuthority(input: QuestionsInput): QuestionAnswer {
   if (input.entryRefused === true) {
     return answer(
       "failed",
-      "the grant you supplied is refused by the field rules",
+      `${refusedFor(input)}, so it was not admitted to this log`,
     );
   }
   if (input.stage === "parse") {
@@ -335,7 +352,7 @@ function attribution(input: QuestionsInput): QuestionAnswer {
   if (input.entryRefused === true) {
     return answer(
       "failed",
-      "the statement you supplied was refused at the envelope, so it cannot be the leaf's content",
+      `${refusedFor(input)}, so it cannot be the leaf's content`,
     );
   }
   if (input.stage === "parse") {

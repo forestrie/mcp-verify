@@ -115,6 +115,7 @@ describe("verifyReceipt — a Signed Statement and its -01 receipt", () => {
         "not_answered_by_this_root",
       );
       expect(r.questions.attribution.status, root.root).toBe("failed");
+      expect(r.questions.attribution.note, root.root).toContain("envelope");
       expect(
         r.diagnostics.map((d) => d.code),
         root.root,
