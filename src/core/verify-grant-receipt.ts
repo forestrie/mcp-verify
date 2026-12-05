@@ -86,19 +86,6 @@ function looksLikeForestrieGrantCose(bytes: Uint8Array): boolean {
 }
 
 /**
- * Decode grant bytes: Forestrie-Grant COSE Sign1 first, raw payload CBOR
- * second, the same order and the same fallback as
- * `forestrie-cli/src/lib/verify-inputs.ts:decodeGrantBytes`, so the two agree
- * on what a caller may hand them.
- *
- * A bytestring shaped like a Sign1 four-tuple is dispatched to
- * `decodeForestrieGrantCose` and stays there: if it fails (a refused
- * envelope, or `-65538` fields that are not the payload's preimage), that
- * failure is surfaced directly rather than swallowed and retried as raw
- * payload CBOR, which would only mask it behind a generic "must be a CBOR
- * map" message.
- */
-/**
  * A transparent grant carries exactly one receipt at label 394, as a
  * one-element array of byte strings; a grant verifier refuses any other
  * count as `receipt_count` (protocol vectors). A grant with no 394 is the
@@ -123,6 +110,19 @@ function requireOneReceiptAt394(bytes: Uint8Array): void {
   }
 }
 
+/**
+ * Decode grant bytes: Forestrie-Grant COSE Sign1 first, raw payload CBOR
+ * second, the same order and the same fallback as
+ * `forestrie-cli/src/lib/verify-inputs.ts:decodeGrantBytes`, so the two agree
+ * on what a caller may hand them.
+ *
+ * A bytestring shaped like a Sign1 four-tuple is dispatched to
+ * `decodeForestrieGrantCose` and stays there: if it fails (a refused
+ * envelope, or `-65538` fields that are not the payload's preimage), that
+ * failure is surfaced directly rather than swallowed and retried as raw
+ * payload CBOR, which would only mask it behind a generic "must be a CBOR
+ * map" message.
+ */
 async function decodeCommittedGrant(bytes: Uint8Array): Promise<Grant> {
   if (looksLikeForestrieGrantCose(bytes)) {
     try {
