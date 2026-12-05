@@ -151,6 +151,12 @@ describe("the transparent grant vectors, through verify_grant_receipt", () => {
         ] as const) {
           expect(result.questions[q].note, q).toContain(want);
           expect(result.questions[q].note, q).not.toContain("envelope");
+          // The receipt commits the grant's fields, and was never read, so
+          // no refusal here says the log did not admit the grant.
+          expect(result.questions[q].note, q).not.toContain("not admitted");
+          expect(result.questions[q].note, q).not.toContain(
+            "cannot be the leaf",
+          );
         }
       }
     }

@@ -311,7 +311,7 @@ function appendAuthority(input: QuestionsInput): QuestionAnswer {
   if (input.entryRefused === true) {
     return answer(
       "failed",
-      `${refusedFor(input)}, so it was not admitted to this log`,
+      `${refusedFor(input)} before the receipt was read, so whether this log admitted it was not checked`,
     );
   }
   if (input.stage === "parse") {
@@ -352,7 +352,7 @@ function attribution(input: QuestionsInput): QuestionAnswer {
   if (input.entryRefused === true) {
     return answer(
       "failed",
-      `${refusedFor(input)}, so it cannot be the leaf's content`,
+      `${refusedFor(input)} before the receipt was read, so whether the leaf commits it was not checked`,
     );
   }
   if (input.stage === "parse") {
