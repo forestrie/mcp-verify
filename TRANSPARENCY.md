@@ -71,26 +71,31 @@ built on a Merkle Mountain Range (MMR). A **receipt** is the proof that one
 entry sits inside that log's sealed state. It is a COSE_Sign1 in the shape of
 [COSE Receipts](https://datatracker.ietf.org/doc/draft-ietf-cose-merkle-tree-proofs/),
 profiled for MMRs by
-[draft-bryce-cose-receipts-mmr-profile](https://datatracker.ietf.org/doc/draft-bryce-cose-receipts-mmr-profile/):
+[draft-ietf-scitt-receipts-mmr-profile-01](https://datatracker.ietf.org/doc/draft-ietf-scitt-receipts-mmr-profile/):
 
 - Protected header `395` names the verifiable data structure: the MMR profile.
 - Unprotected header `396` carries the **inclusion proof**: the entry's
-  `mmrIndex` and the sibling path from its **leaf** to an MMR **peak**.
+  `mmrIndex`, the sibling path from its **leaf** to an MMR **peak**, and the
+  leaf's **ts-leaf-data** (`0x01 ‖ idtimestamp`).
 - The payload is normally **detached** (COSE payload `null`), so the log
   operator's signature is over the peak, which the verifier recomputes from
   leaf and path.
 
-The leaf commits `SHA-256(idtimestamp ‖ SHA-256(payload))`. The
-**idtimestamp** is the sequencer-assigned entry id, and the **payload** is
-the exact bytes that were registered. For a **grant receipt** the inner hash
-is instead the grant commitment, computed over the fields of the **committed
-grant**: the object that admits a signer to the log. The set of peaks at a
-given log size is the **accumulator**, and the log operator's signed
-commitment to an accumulator is a **checkpoint** (`.sth`), published to
-**univocity**, the on-chain contract that gates publication on consistency.
+The leaf commits its own position, its ts-leaf-data and the entry's
+**entry-digest**. The **idtimestamp** is the sequencer-assigned entry time,
+and it is read from the receipt, so a verifier takes no entry id. The
+entry-digest of a **statement** is the data-hash of its COSE envelope with
+the unprotected header left out, so receipts attached to a statement do not
+change it; you pass the Signed Statement exactly as registered. For a
+**grant receipt** the entry-digest is instead the inner hash of the
+**committed grant**'s packed fields: the object that admits a signer to the
+log. The set of peaks at a given log size is the **accumulator**, and the log
+operator's signed commitment to an accumulator is a **checkpoint** (`.sth`),
+published to **univocity**, the on-chain contract that gates publication on
+consistency.
 
 Verifying a receipt therefore has two halves. The arithmetic: parse the COSE,
-rebuild the leaf from your copy of the payload and entry id, and walk the
+rebuild the leaf from your copy of the entry and the receipt's ts-leaf-data, and walk the
 path to a peak. Then the trust: relate that peak to a **trust root you
 choose**, either by checking the log operator's signature over it or by
 matching it against an accumulator you already trust.
@@ -101,7 +106,7 @@ This package does the arithmetic, the trust step, and the decoding, and
 nothing else. It does not obtain receipts: those come from the log that
 sequenced the entry (`forestrie register` in the
 [`forestrie` CLI](https://github.com/forestrie/forestrie-cli) downloads one
-after registering), and you keep them alongside the payload. The arithmetic is
+after registering), and you keep them alongside the statement. The arithmetic is
 [`@forestrie/receipt-verify`](https://github.com/forestrie/canopy/tree/main/packages/libs/receipt-verify),
 published independently of this package.
 

@@ -58,6 +58,19 @@ fresh install with no repo checkout. Root placement plus `fixtures` in
 diff that looks like tampering — and the pin test would then be asserting
 against a file someone's editor had touched.
 
+## Regenerated 2026-12-05 for the draft -01 receipt (protocol ADR-0072)
+
+Every file under `golden/` was replaced with canopy's set regenerated on
+2026-12-04 for the draft -01 receipt: tag 18, protected `{1: -7, 395: 3}`,
+one array-form proof at 396 with its ts-leaf-data, and a grant's
+entry-digest the inner hash of its packed fields. Copied byte-for-byte from
+canopy `main` at `6e124ff6ed21909dd508f1d64ae33dd04e3f089e` (FOR-749,
+canopy#304), where the files last changed. The manifests moved with them:
+`golden/manifest.json` carries `idtimestamp` where it carried
+`idtimestampBe8Hex`, and the burial manifest carries `entryDigestHex`. The
+earlier bytes are -00 and cannot verify under `@forestrie/receipt-verify`
+4.1.0.
+
 ## Regeneration
 
 Upstream, not here:
@@ -72,25 +85,18 @@ Then copy the whole directory across again and update the commit hash above in
 the same PR. `test/core/golden-pin.test.ts` fails until the digests and the
 manifests agree, which is the point.
 
-## The lane-A anchored bundle
+## The lane-A bundle and the self-registration bundle are gone
 
-`fixtures/lane-a/` is a third set: a real receipt from a public lane and
-the accumulator the chain published for its log, frozen together so an
-accumulator root runs offline against an independent anchor. It has its
-own [PROVENANCE.md](lane-a/PROVENANCE.md) and manifest, and the same pin
-test covers it.
-
-## The self-registration bundle is a different thing, elsewhere
+`fixtures/lane-a/` (a real receipt from a public lane and the accumulator
+the chain published for its log) and the frozen `test/fixtures/self-bundle/`
+were real draft -00 captures. A -00 receipt does not verify under -01, and a
+-01 capture needs a lane that runs -01, so both were removed rather than
+regenerated synthetically and passed off as captures. When a lane runs -01,
+capture them again. Until then the tests build equivalent -01 bundles at
+run time (`test/core/receipt-01.ts`, `test/core/self-bundle.ts`), and say so.
 
 `fixtures/self/` (this package's own release-time self-registration bundle)
-is **generated and gitignored** — never committed, so
-there is nothing under it for this file to describe provenance for. What
-`verify_self` / `verify --self` are tested against instead is
-a REAL bundle captured once and frozen for tests at
-[`test/fixtures/self-bundle/`](../test/fixtures/self-bundle/), with its own
-provenance record at
-[`test/fixtures/self-bundle/PROVENANCE.md`](../test/fixtures/self-bundle/PROVENANCE.md).
-Read that file, not this one, before touching anything under it.
+is **generated and gitignored**, never committed.
 
 ## What is NOT a fixture
 

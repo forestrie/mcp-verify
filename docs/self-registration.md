@@ -44,8 +44,10 @@ release workflow (`.github/workflows/publish.yml`):
    base64) from `FORESTRIE_RELEASE_KEY_PEM` via `node:crypto` — see "The
    grant chain: recorded, not walked" below for why this is bundled at all.
 7. Bundles all of it under `fixtures/self/`: `provenance.json`,
-   `statement.cose`, `receipt.cbor`, `genesis.cbor`, `log-key.xy.b64`,
-   `entry-id.txt`, and a `manifest.json` carrying the sha256 of each.
+   `statement.cose`, `receipt.cbor`, `genesis.cbor`, `log-key.xy.b64`, and a
+   `manifest.json` carrying the sha256 of each. No entry id is kept: under
+   draft -01 the verifier reads the idtimestamp and MMR index from the
+   receipt.
 
 ## Delegate before register (found 2026-09-13)
 
@@ -162,10 +164,9 @@ its own, so that root is never a default.
 **What it checks, beyond a plain `verify_receipt` call:**
 
 1. **The receipt's leaf commits `statement.cose`, never `provenance.json`
-   directly.** Verified at capture with the `forestrie` CLI (see
-   `test/fixtures/self-bundle/PROVENANCE.md`): `--payload statement.cose`
-   PASSES; `--payload provenance.json` reports `signature_invalid`. So the
-   receipt check always runs against `statementCose`.
+   directly.** The entry-digest is the data-hash of the signed statement's
+   COSE envelope (ADR-0072 D2), and `provenance.json` is not an entry that
+   envelope admits. So the receipt check always runs against `statementCose`.
 2. **`statement.cose`'s signed payload equals `provenance.json`,
    byte-for-byte.** Decoded independently of the receipt
    (`@forestrie/encoding`'s `decodeCoseSign1`), and checked regardless of
@@ -180,8 +181,8 @@ its own, so that root is never a default.
    does not even parse as JSON.
 
 **The attribution mapping.** A plain `verify_receipt` call's `attribution`
-question only says the receipt commits the exact statement bytes at the
-exact entry id — it says nothing about who signed those bytes. `verifySelf`
+question only says the receipt commits the exact statement bytes in its
+log — it says nothing about who signed those bytes. `verifySelf`
 folds checks 2 and 3 above into `attribution` too, so a passing answer means
 "the log owner's key signed exactly this `provenance.json`, and the receipt
 commits that signed statement" — nothing weaker. A mismatch on either check
@@ -202,8 +203,11 @@ release rehearsal or use a published tarball" rather than a stack trace. The
 `verify_self` MCP tool returns the same message as a tool error
 (`isError: true`, no `structuredContent`) rather than throwing.
 
-**Tamper matrix**, from `test/core/verify-self.test.ts` against the frozen
-bundle (`test/fixtures/self-bundle/`):
+**Tamper matrix**, from `test/core/verify-self.test.ts` against a bundle
+built at run time (`test/core/self-bundle.ts`). The `genesis` row is for a
+real bundle, whose receipt carries a delegation certificate for the
+grandchild log; the test bundle's receipt is signed by its log key directly,
+so it fails the genesis root's signature check instead:
 
 | Tamper                                             | `ok`    | Reported at                                           | `self.*`                                                     |
 | -------------------------------------------------- | ------- | ----------------------------------------------------- | ------------------------------------------------------------ |

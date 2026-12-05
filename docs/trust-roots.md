@@ -44,12 +44,10 @@ receipt contains: [TRANSPARENCY.md](../TRANSPARENCY.md).
   receipt newer than the snapshot fails closed with a refresh remedy, not as
   tamper. Never source the snapshot from the operator's own store, and check
   its log id and contract binding yourself, because this package does not.
-  The peak is always recomputed from the leaf and inclusion path: since 0.7.0
-  (`@forestrie/receipt-verify` 3.2.0) a peak attached to the receipt is
-  checked against that recomputation instead of being trusted. Before, a
-  receipt attaching a genuinely anchored peak but carrying the wrong payload
-  passed this root (and `checkpoint-chain`, which inherited it); upgrade if
-  you relied on either for a receipt whose COSE payload is attached.
+  The peak is always recomputed from the leaf and inclusion path, and a
+  receipt that attaches a payload at all is refused (draft -01, ADR-0072
+  D10.2): Forestrie receipts are detached, so there is no attached peak to
+  trust or to forge.
 - **`checkpoint-chain`** when you hold the checkpoints and have neither chain
   nor tile access, or when log growth has buried the receipt's peak. Each
   later link's signed consistency proof commits the earlier accumulator
@@ -97,7 +95,7 @@ Ordering: the size bound needs only signed data, so it is judged while the
 chain folds. Expiry needs the receipt's leaf, so it is judged only AFTER the
 receipt's peak has matched the chain (the leaf hash binds the idtimestamp and
 the inclusion path binds the mmrIndex), over every link whose signed size
-covers the leaf. A wrong or forged `entryId` therefore reports
+covers the leaf. A wrong or forged idtimestamp in the receipt's ts-leaf-data therefore reports
 `peak_not_in_checkpoint_chain`, never a delegation violation.
 
 The chain is verified by `@forestrie/receipt-verify`'s shared
@@ -239,6 +237,34 @@ network — is excluded from this package **by construction**. There is no
 branch for it, and a CI gate bundles the core for `platform: "browser"` and
 fails on any edge to a node builtin, let alone a socket.
 
+## Draft -01 changes
+
+This package moves to the published draft -01 packages
+(`@forestrie/receipt-verify` 4.1.0, `@forestrie/encoding` 0.16.0,
+`@forestrie/merklelog` 0.8.0, `@forestrie/delegation-cose` 0.8.0), following
+protocol ADR-0072. A -00 receipt does not verify; the last -00 release stays
+published for them.
+
+- **`verify_receipt` takes `statement`, not `payload`, and no `entryId`.**
+  The leaf commits the statement's entry-digest (the data-hash of its COSE
+  envelope, ADR-0072 D2), and the idtimestamp and MMR index are read from the
+  receipt's ts-leaf-data (D1). `verify_grant_receipt` drops `entryId` for the
+  same reason, and `verify_self`'s bundle drops `entry-id.txt`.
+- **A grant's entry-digest is the inner hash of its packed fields (D3).** A
+  log id whose high 16 bytes are not zero is refused
+  (`grant_payload_mismatch`).
+- **An entry's unprotected header is ignored (D4, ADR-0077).** Receipts at
+  `394`, and a `kcwt`, `-65800` or `-65801` there, do not change the digest.
+- **Receipts are tag 18, detached, with one array-form proof at 396.** An
+  attached payload is refused at every root, which retires the 0.7.0
+  attached-peak caveat.
+- **`decode_receipt`** names the -01 labels from the protocol label
+  registry's display names, shows the proof's ts-leaf-data, and its
+  `inclusion` carries `proofCount` and `tsLeafData` in place of `peakHex`
+  and `peakSource`.
+- **The bundled lane-A bundle is removed.** It was a real -00 capture, which
+  cannot verify under -01.
+
 ## 0.8.1 changes
 
 0.8.0 was tagged but never reached npm (its release-time
@@ -302,7 +328,7 @@ reproduced in the tests as the second column describes.
 | What is actually wrong                                                                                        | How the tests reproduce it                                                      | `genesis`, `known-log-key`                                | `known-accumulator`                                  |
 | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------- |
 | the operator's signature is forged or corrupt                                                                 | flip a byte of the COSE signature                                               | `signature_invalid`                                       | **passes**: no signature is evaluated                |
-| the signature is genuine, but the leaf you hold is not the one it seals                                       | alter the inclusion path, the committed grant, or the idtimestamp               | `signature_invalid`, indistinguishable from the row above | `peak_not_in_known_accumulator`, split-view `failed` |
+| the signature is genuine, but the leaf you hold is not the one it seals                                       | alter the inclusion path, the committed grant, or the receipt's idtimestamp     | `signature_invalid`, indistinguishable from the row above | `peak_not_in_known_accumulator`, split-view `failed` |
 | the signature is genuine and seals your leaf, but into a state the operator never published: a private branch | verify the untouched receipt against an accumulator that does not hold its peak | **passes**, indistinguishable from an honest receipt      | `peak_not_in_known_accumulator`, split-view `failed` |
 | the receipt is structurally broken                                                                            | truncate it, or feed garbage                                                    | `receipt_malformed`                                       | `receipt_malformed`                                  |
 
@@ -313,9 +339,10 @@ behaves the same and reports `peak_not_in_checkpoint_chain`. The
 root verifies a detached-payload receipt, **including on success**: a PASS
 that could not have told those rows apart is part of the trust story.
 
-An _attached_-payload receipt does report a distinct `inclusion` failure at
-the signature roots; the collapse is a property of detached payloads, not of
-the verifier.
+Every -01 Forestrie receipt is detached (an attached payload is refused as
+`receipt_malformed`), so the collapse is a property of the receipt form and
+the verifier cannot report a distinct `inclusion` failure at a signature
+root.
 
 ## Three places the runtime disagreed with the design, and what won
 
@@ -391,7 +418,7 @@ illustration.
 ```
 @forestrie/mcp-verify — two trust roots over the bundled fixtures
 
-No network. No account. No key. No backend. These 118 bytes of
+No network. No account. No key. No backend. These 133 bytes of
 receipt and 160 bytes of genesis ship inside the package.
 
 ── Trust root: genesis ───────────────────────────────────────────
