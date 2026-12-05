@@ -361,6 +361,57 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
     expect(result.reason).toMatch(/grant_payload_mismatch/);
   });
 
+  /**
+   * The raw path takes the same field rules as the COSE path (ADR-0076 D2,
+   * log-authority-and-grants.md §2.3): a field off its fixed width, or a log
+   * id with a non-zero high half, is refused, not truncated or padded into a
+   * grant that then commits.
+   */
+  it.each<[string, (m: Map<number, unknown>) => void, RegExp]>([
+    [
+      "a log id with a non-zero high half",
+      (m) => {
+        const v = (m.get(1) as Uint8Array).slice();
+        v[0] = 0x01;
+        m.set(1, v);
+      },
+      /left-padded/,
+    ],
+    [
+      "a short log id (31 bytes)",
+      (m) => m.set(1, (m.get(1) as Uint8Array).slice(1)),
+      /key 1 is 31 bytes, not 32/,
+    ],
+    [
+      "a short owner log id (31 bytes)",
+      (m) => m.set(2, (m.get(2) as Uint8Array).slice(1)),
+      /key 2 is 31 bytes, not 32/,
+    ],
+    [
+      "a 9-byte flags field",
+      (m) => m.set(3, new Uint8Array(9)),
+      /key 3 is 9 bytes, not 8/,
+    ],
+  ])(
+    "a raw committed grant with %s is refused",
+    async (_n, mutate, message) => {
+      const c = clean();
+      const fields = new Map(
+        decodeCborDeterministic(c.committedGrant) as Map<number, unknown>,
+      );
+      mutate(fields);
+      const result = await verifyGrantReceipt({
+        receipt: c.receipt,
+        committedGrant: new Uint8Array(encodeCborDeterministic(fields)),
+        trust: { root: "genesis", genesis: GENESIS },
+      });
+      expect(result.ok).toBe(false);
+      expect(result.stage).toBe("parse");
+      expect(result.reason).toMatch(/\(grant_payload_mismatch\)/);
+      expect(result.reason).toMatch(message);
+    },
+  );
+
   it("never throws for any tamper variant at any of the two offline roots", async () => {
     for (const c of grantCases()) {
       for (const trust of [

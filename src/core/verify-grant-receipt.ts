@@ -18,6 +18,7 @@ import {
   decodeForestrieGrantCose,
   decodeTrustRootFromGenesis,
   grantCommitmentHashFromGrant,
+  grantFieldsInnerHash,
   ReceiptRefusal,
   verifyGrantReceiptOffline,
   verifyGrantReceiptOfflineWithKeys,
@@ -108,8 +109,9 @@ async function decodeCommittedGrant(bytes: Uint8Array): Promise<Grant> {
       );
     }
   }
+  let grant: Grant;
   try {
-    return decodeGrantPayload(bytes);
+    grant = decodeGrantPayload(bytes);
   } catch (err) {
     throw new VerifyInputError(
       `committedGrant is neither a Forestrie-Grant COSE Sign1 nor a raw grant payload: ${
@@ -117,6 +119,21 @@ async function decodeCommittedGrant(bytes: Uint8Array): Promise<Grant> {
       }`,
     );
   }
+  // decodeGrantPayload truncates and pads fields, so the commitment would be
+  // over a canonicalised grant, not the bytes the caller gave. A raw payload
+  // is the -65538 field map itself, so it takes the COSE path's width and
+  // zero-high-half rules (ADR-0076 D2; log-authority-and-grants.md §2.3).
+  try {
+    await grantFieldsInnerHash(bytes);
+  } catch (err) {
+    const reason = err instanceof ReceiptRefusal ? ` (${err.reason})` : "";
+    throw new VerifyInputError(
+      `committedGrant is a raw grant payload but its fields are refused${reason}: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+  }
+  return grant;
 }
 
 async function rootKeysFor(trust: TrustRoot): Promise<RootVerifyKey[]> {
