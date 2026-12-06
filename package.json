@@ -83,13 +83,13 @@
     "check:stdio-clean": "node scripts/check-stdio-clean.mjs"
   },
   "dependencies": {
-    "@forestrie/encoding": "0.16.0",
-    "@forestrie/receipt-verify": "4.1.0",
+    "@forestrie/encoding": "0.17.0",
+    "@forestrie/receipt-verify": "5.0.0",
     "@modelcontextprotocol/sdk": "1.30.0",
     "zod": "^4.5.4"
   },
   "devDependencies": {
-    "@forestrie/delegation-cose": "0.8.0",
+    "@forestrie/delegation-cose": "0.9.0",
     "@forestrie/merklelog": "0.8.0",
     "@noble/curves": "1.9.7",
     "@noble/hashes": "1.8.0",
