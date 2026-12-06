@@ -17,7 +17,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Grant } from "@forestrie/encoding";
-import { encodeGrantPayloadV0Canonical } from "@forestrie/encoding";
+import { encodeGrantPayload } from "@forestrie/encoding";
 import type { SelfBundle } from "../core/index.js";
 
 /** The packaged `fixtures/` directory, resolved from this module's location. */
@@ -40,7 +40,8 @@ export type GoldenManifest = {
   comment: string;
   logId: string;
   grantDataHex: string;
-  idtimestampBe8Hex: string;
+  /** `0x` + 16 hex: the idtimestamp the receipt's ts-leaf-data holds. */
+  idtimestamp: string;
   genesisSha256: string;
   receiptSha256: string;
 };
@@ -50,6 +51,8 @@ export type BurialManifest = {
   comment: string;
   publicKeyXyHex: string;
   leafMmrIndex: string;
+  entryDigestHex: string;
+  idtimestamp: string;
   leafHashHex: string;
   buriedPeakHex: string;
   finalAccumulatorHex: string[];
@@ -58,38 +61,6 @@ export type BurialManifest = {
   receiptSha256: string;
 };
 
-/** The lane-A anchored bundle's manifest (`fixtures/lane-a/manifest.json`):
- *  a real receipt and the real accumulator the chain published for its
- *  log, frozen — the one shipped pair under which an accumulator root
- *  runs offline against an independent anchor. See its PROVENANCE.md. */
-export type LaneAManifest = {
-  comment: string;
-  capturedAt: string;
-  baseUrl: string;
-  bootstrapLogId: string;
-  logId: string;
-  entryId: string;
-  massifHeight: number;
-  contentHashSha256: string;
-  chainId: number;
-  univocity: string;
-  accumulatorBlockNumber: number;
-  accumulatorBlockHash: string;
-  accumulatorSize: number;
-  files: Record<string, string>;
-};
-
-/** The six files of the lane-A bundle, each a `forestrie://fixtures/lane-a/…`
- *  resource; `manifest.json` is the seventh. */
-export const LANE_A_FILES = [
-  "receipt.cbor",
-  "statement.cose",
-  "entry-id.txt",
-  "log-key.xy.b64",
-  "genesis.cbor",
-  "accumulator.cbor",
-] as const;
-
 export const GOLDEN_MANIFEST = JSON.parse(
   readFixtureText("golden/manifest.json"),
 ) as GoldenManifest;
@@ -97,10 +68,6 @@ export const GOLDEN_MANIFEST = JSON.parse(
 export const BURIAL_MANIFEST = JSON.parse(
   readFixtureText("golden/burial/manifest.json"),
 ) as BurialManifest;
-
-export const LANE_A_MANIFEST = JSON.parse(
-  readFixtureText("lane-a/manifest.json"),
-) as LaneAManifest;
 
 export function fromHex(hex: string): Uint8Array {
   const clean = hex.replace(/^0x/, "");
@@ -151,12 +118,7 @@ export function goldenGrant(): Grant {
  * exact bytes `forestrie verify-grant --committed-grant-file` reads.
  */
 export function goldenCommittedGrant(): Uint8Array {
-  return encodeGrantPayloadV0Canonical(goldenGrant());
-}
-
-/** 32 lowercase hex: idtimestamp_be8 ‖ mmrIndex_be8. Verify uses the first half. */
-export function goldenEntryId(): string {
-  return `${GOLDEN_MANIFEST.idtimestampBe8Hex}0000000000000001`;
+  return encodeGrantPayload(goldenGrant());
 }
 
 /**
@@ -197,9 +159,9 @@ export function readSelfFixture(name: string): Uint8Array {
   return new Uint8Array(readFileSync(join(selfFixturesDir(), name)));
 }
 
-/** The six files `scripts/self-register.mjs` writes, minus `manifest.json`
+/** The five files `scripts/self-register.mjs` writes, minus `manifest.json`
  *  (a sha256 index, not a `SelfBundle` field). `loadSelfBundle` requires all
- *  six before treating the bundle as present, so a partially-written or
+ *  five before treating the bundle as present, so a partially-written or
  *  corrupted directory reads as absent rather than throwing mid-read. */
 export const SELF_BUNDLE_FILES = [
   "provenance.json",
@@ -207,7 +169,6 @@ export const SELF_BUNDLE_FILES = [
   "receipt.cbor",
   "genesis.cbor",
   "log-key.xy.b64",
-  "entry-id.txt",
 ] as const;
 
 /**
@@ -229,6 +190,5 @@ export function loadSelfBundle(): SelfBundle | null {
     receipt: readSelfFixture("receipt.cbor"),
     genesis: readSelfFixture("genesis.cbor"),
     logKeyXy: new Uint8Array(Buffer.from(logKeyXyB64, "base64")),
-    entryId: readFileSync(join(dir, "entry-id.txt"), "utf8").trim(),
   };
 }

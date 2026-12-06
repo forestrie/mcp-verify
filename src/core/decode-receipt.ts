@@ -2,85 +2,51 @@
  * CBOR → JSON rendering of a receipt. No verification, no network, no files.
  *
  * Everything on the Forestrie wire is CBOR, and nothing published renders it.
- * `@forestrie/receipt-verify` exports `parseReceipt`, which does the
- * load-bearing structural parse (COSE_Sign1 shape, tag-18 tolerance, payload
- * rules, header 396 inclusion proof) but leaves the protected header as the
- * opaque signed bstr it must be. This module turns that result into a display
- * model: protected-header contents, named labels, JSON-safe values.
+ * `@forestrie/receipt-verify` exports `decodeInclusionReceipt`, which does the
+ * load-bearing strict parse of a -01 receipt of inclusion (tag 18, integer
+ * unprotected labels, the array-form proof at 396 with its ts-leaf-data) but
+ * leaves the protected header as the opaque signed bstr it must be. This
+ * module turns that result into a display model: protected-header contents,
+ * named labels, JSON-safe values.
  *
- * ## This stays a local renderer — delegating to a dependency was tried and reverted
+ * ## This stays a local renderer
  *
- * `parseReceipt` from `@forestrie/receipt-verify`, and
- * `decodeCborDeterministic` / `coseUnprotectedToMap` / `decodeCoseSign1` /
- * `CborTag` from `@forestrie/encoding@0.9.1`, are the only dependencies. The
- * label tables below are kept in sync with the authoritative registry:
+ * It is written over the published packages, not by delegating to
+ * `@forestrie/forestrie-cli`'s `/decode-receipt` subpath. The label tables
+ * below track the authoritative registry, whose **Display name** column is
+ * normative for rendered output:
  * [forestrie/protocol `spec/label-registry.md`](https://github.com/forestrie/protocol/blob/main/spec/label-registry.md).
- *
- * `@forestrie/forestrie-cli` publishes this same renderer at a pure subpath
- * export, `@forestrie/forestrie-cli/decode-receipt` — name- and
- * shape-compatible with the public surface below, so delegating to it is a
- * one-line import change. It has been tried twice
- * and reverted twice, for two different reasons.
- *
- * At `0.8.0` the CLI's registry did not carry two forestrie private-use
- * codepoints real receipts use — COSE algorithm `-65800`
- * (`ALG_ES256_WEBAUTHN`) and header label `-65801` (the session-key
- * endorsement, `TBD2`) — so delegating silently turned their `name` into
- * `null`. `0.8.1` fixed exactly that (forestrie-cli#54) and added header
- * label `-65800` (the WebAuthn assertion envelope) and `-66535` (the
- * on-chain delegation proof) besides. Those last two are not mirrored below
- * — they name codepoints this table has never named, so adopting them is an
- * output change on its own merits, to be made deliberately and not as a side
- * effect of a dependency bump.
- *
- * It still does not match. `0.8.1` names those codepoints with **different
- * text** to the tables below, and that text is rendered output, not
- * commentary — `note` reaches `DecodedHeaderEntry.note`, and `ALG_NAMES`'
- * value reaches the `alg.name` field:
- *
- *   - `ALG_NAMES[-65800]`: here `"ES256-WebAuthn (forestrie private-use)"`;
- *     the CLI appends `"; delegation proofs and certificates only, never
- *     checkpoint-signing"`.
- *   - `HEADER_LABELS[-65801].note`: here `"forestrie private-use"`; the CLI
- *     says `"forestrie TBD2: the endorsement COSE_Sign1, embedded as a bstr
- *     (unprotected, leaf-admission-and-session-endorsement.md)"`. The `name`
- *     agrees.
- *
- * Neither is wrong — the CLI's is arguably better — but adopting it changes
- * what `decode_receipt` prints, which is a product decision and not a
- * dependency bump. As before, no gate catches it on its own: no fixture here
- * carries either codepoint, so `check:encoding-single-copy` and
- * `check:browser-safe` both stay green. The
- * two tests in `test/core/decode-receipt.test.ts` assert these strings
- * directly against the tables below, which is why the second attempt was
- * caught by the gate rather than by review. **Do not loosen them to make a
- * delegation pass** — that would ship the output change silently, which is
- * the thing they exist to prevent.
- *
- * **Revisit delegating once the two tables agree textually.** The right fix
- * is upstream of both: settle the wording in the registry
- * ([forestrie/protocol `spec/label-registry.md`](https://github.com/forestrie/protocol/blob/main/spec/label-registry.md)),
- * land it in `forestrie-cli`, then adopt the strings here in a change that
- * says it is changing rendered output — after which this file becomes the
- * re-export it was always meant to be. The checklist for that change is in
- * `AGENTS.md`.
+ * The order of adoption there is: settle the wording in the registry, land
+ * it in the command-line client, then adopt it here. The strings below are
+ * the registry's. The two label-name tests in
+ * `test/core/decode-receipt.test.ts` assert them directly against the
+ * tables, with no receipt involved; do not loosen them to make a
+ * delegation pass, because that would change rendered output silently.
+ * `AGENTS.md` has the checklist for delegating once the CLI's table and this
+ * one agree textually.
  *
  * ## One deliberate behavioural difference
  *
  * The CLI's renderer decodes the protected header with its own lenient
- * CBOR reader. This one uses `decodeCborDeterministic`, which rejects
- * indefinite lengths, floats, non-canonical encodings and trailing bytes. A
- * receipt whose protected header is not RFC 8949 §4.2 canonical renders in the
- * CLI and is refused here. That is the right way round for a tamper-evidence
- * tool — the signed bytes are supposed to be canonical, and quietly rendering
- * bytes the verifier would reject is how a decoder becomes misleading.
+ * CBOR reader. This one uses `walkProtectedHeader`, which holds the header
+ * to ADR-0072 D6 as ADR-0075 amends it: the map head, the labels (shortest
+ * form, bytewise order, no duplicates, within int64) and the nesting depth
+ * are checked, and each value is read by value or stepped over, so a value
+ * in a non-shortest head (alg -7 written `38 06`) renders, as the verifier
+ * accepts it. A header that breaks those rules is refused here as it is by
+ * the verifier, so the decoder never renders bytes the verifier would
+ * reject.
  */
-import { parseReceipt } from "@forestrie/receipt-verify";
+import {
+  decodeInclusionReceipt,
+  readTsLeafData,
+  TS_LEAF_DATA_LENGTH,
+  TS_LEAF_DATA_VERSION,
+} from "@forestrie/receipt-verify";
 import {
   CborTag,
-  coseUnprotectedToMap,
-  decodeCborDeterministic,
   decodeCoseSign1,
+  walkProtectedHeader,
 } from "@forestrie/encoding";
 
 /* ------------------------------------------------------------------ *
@@ -99,6 +65,8 @@ export const COSE_SIGN1_TAG = 18;
 export const VDS_LABEL = 395;
 /** Verifiable proofs, unprotected (draft-ietf-cose-merkle-tree-proofs). */
 export const VERIFIABLE_PROOFS_LABEL = 396;
+/** The receipts of a transparent statement, unprotected (RFC 9942). */
+export const RECEIPTS_LABEL = 394;
 /** CWT claims in a COSE header (RFC 9597). */
 export const CWT_CLAIMS_LABEL = 15;
 /** Custodian per-log delegation certificate, a nested COSE_Sign1. */
@@ -120,7 +88,10 @@ export const HEADER_LABELS: ReadonlyMap<number, LabelInfo> = new Map([
   [4, { name: "kid" }],
   [5, { name: "IV" }],
   [6, { name: "partial IV" }],
+  [13, { name: "kcwt", note: "RFC 9528; the session-key endorsement" }],
   [CWT_CLAIMS_LABEL, { name: "CWT claims", note: "RFC 9597" }],
+  [16, { name: "type", note: "RFC 9596" }],
+  [RECEIPTS_LABEL, { name: "receipts", note: "RFC 9942" }],
   [
     VDS_LABEL,
     { name: "verifiable data structure", note: "COSE receipts (draft)" },
@@ -136,8 +107,19 @@ export const HEADER_LABELS: ReadonlyMap<number, LabelInfo> = new Map([
       note: "forestrie: Custodian per-log delegation (nested COSE_Sign1)",
     },
   ],
-  [-65537, { name: "idtimestamp", note: "forestrie private-use" }],
+  [-65537, { name: "idtimestamp (retired)", note: "forestrie private-use" }],
   [-65538, { name: "forestrie grant v0", note: "forestrie private-use" }],
+  [
+    -65800,
+    { name: "WebAuthn assertion envelope", note: "forestrie private-use" },
+  ],
+  [
+    -65801,
+    {
+      name: "session key endorsement (retired)",
+      note: "forestrie private-use",
+    },
+  ],
   [
     SEAL_PEAK_RECEIPTS_LABEL,
     {
@@ -145,12 +127,20 @@ export const HEADER_LABELS: ReadonlyMap<number, LabelInfo> = new Map([
       note: "forestrie SealPeakReceiptsLabel (checkpoint header)",
     },
   ],
-  [-65801, { name: "session key endorsement", note: "forestrie private-use" }],
+  [-65933, { name: "tree-size-2", note: "forestrie private-use" }],
+  [
+    -66535,
+    { name: "on-chain delegation proof", note: "forestrie private-use" },
+  ],
   [-68009, { name: "forest genesis version", note: "forestrie private-use" }],
+  [-68010, { name: "bootstrap log id", note: "forestrie private-use" }],
   [-68011, { name: "univocity address", note: "forestrie private-use" }],
+  [-68012, { name: "legacy chain ids", note: "forestrie private-use" }],
   [-68013, { name: "chain id", note: "forestrie private-use" }],
   [-68014, { name: "forest genesis alg", note: "forestrie private-use" }],
   [-68015, { name: "bootstrap key", note: "forestrie private-use" }],
+  [-68016, { name: "univocity variant", note: "forestrie private-use" }],
+  [-68017, { name: "univocity deployer", note: "forestrie private-use" }],
 ]);
 
 export const ALG_NAMES: ReadonlyMap<number, string> = new Map([
@@ -159,19 +149,24 @@ export const ALG_NAMES: ReadonlyMap<number, string> = new Map([
   [-35, "ES384"],
   [-36, "ES512"],
   [-65799, "KS256 (secp256k1 + Keccak-256, forestrie private-use)"],
-  [-65800, "ES256-WebAuthn (forestrie private-use)"],
+  [
+    -65800,
+    "ES256-WebAuthn (forestrie private-use; delegation proofs, certificates and session-key endorsements, never checkpoint-signing)",
+  ],
 ]);
 
 /**
  * Verifiable data structure ids. 3 is NOT a registered codepoint:
- * draft-bryce-cose-receipts-mmr-profile requests TBD, and 3 is only the value
- * the test fixtures use. Render it as the draft's unregistered codepoint,
- * never as registry fact.
+ * draft-ietf-scitt-receipts-mmr-profile-01 section 10 requests it. Render it
+ * as the draft's requested codepoint, never as registry fact.
  */
 export const VDS_NAMES: ReadonlyMap<number, string> = new Map([
   [1, "RFC9162_SHA256 (Certificate Transparency)"],
   [2, "CCF_LEDGER_SHA256"],
-  [3, "MMR profile (draft-bryce, codepoint TBD)"],
+  [
+    3,
+    "MMR profile (draft-ietf-scitt-receipts-mmr-profile-01, codepoint requested)",
+  ],
 ]);
 
 export const CWT_CLAIM_NAMES: ReadonlyMap<number, string> = new Map([
@@ -266,14 +261,24 @@ export type DecodedReceipt = {
   payload:
     { detached: true } | { detached: false; byteLength: number; hex: string };
   signature: { byteLength: number; hex: string };
-  /** MMR inclusion proof summary (header 396, key -1). */
+  /**
+   * The inclusion proof at header 396 (key -1): the first proof when the
+   * receipt carries several (a verifier requires exactly one, D10.3).
+   */
   inclusion: {
+    /** How many proofs the receipt carries. */
+    proofCount: number;
     mmrIndex: string;
     pathLength: number;
     path: string[];
-    /** 32-byte peak when the payload is attached; null when detached. */
-    peakHex: string | null;
-    peakSource: "payload" | "derived at verify time (detached payload)";
+    /** The leaf's ts-leaf-data (ADR-0072 D1); null on an interior node. */
+    tsLeafData: {
+      hex: string;
+      /** The version byte, 1 for Forestrie leaves. */
+      version: number | null;
+      /** The idtimestamp it holds, decimal, when the form is supported. */
+      idtimestamp: string | null;
+    } | null;
   };
 };
 
@@ -369,16 +374,31 @@ function decodeCwtClaims(claims: unknown): DecodedClaim[] {
   return out;
 }
 
-/** Classify a `parseReceipt` failure by the stage that rejected the input. */
+/** The idtimestamp ts-leaf-data holds, decimal; null for an unsupported form. */
+function idtimestampOf(tsLeafData: Uint8Array): string | null {
+  if (
+    tsLeafData.length !== TS_LEAF_DATA_LENGTH ||
+    tsLeafData[0] !== TS_LEAF_DATA_VERSION
+  ) {
+    return null;
+  }
+  try {
+    return readTsLeafData(tsLeafData).toString(10);
+  } catch {
+    return null;
+  }
+}
+
+/** Classify a `decodeInclusionReceipt` failure by the stage that rejected it. */
 function classifyParseError(error: unknown): DecodeReceiptError {
   const message = error instanceof Error ? error.message : String(error);
-  if (/COSE Sign1/i.test(message)) {
+  if (/COSE Sign1|COSE_Sign1/i.test(message)) {
     return new DecodeReceiptError("cose-sign1", message);
   }
   if (/payload/i.test(message)) {
     return new DecodeReceiptError("payload", message);
   }
-  if (/header 396|proof/i.test(message)) {
+  if (/396|proof|ts-leaf-data/i.test(message)) {
     return new DecodeReceiptError("inclusion-proof", message);
   }
   return new DecodeReceiptError("envelope", message);
@@ -387,9 +407,9 @@ function classifyParseError(error: unknown): DecodeReceiptError {
 /**
  * Decode receipt bytes to the display model.
  *
- * Only receipts: a checkpoint (`.sth`) carries a consistency proof at header
- * 396 key -2 rather than an inclusion proof at key -1, and `parseReceipt`
- * rejects it. That surfaces here as a `DecodeReceiptError` with
+ * Only receipts of inclusion: a checkpoint (`.sth`) carries a consistency
+ * proof at header 396 key -2 rather than the array of inclusion proofs at
+ * key -1, and `decodeInclusionReceipt` rejects it. That surfaces here as a `DecodeReceiptError` with
  * `stage: "inclusion-proof"`, which is honest — this is a receipt decoder.
  *
  * @throws {DecodeReceiptError} naming the parse stage on malformed input
@@ -399,34 +419,36 @@ export function decodeReceipt(receiptBytes: Uint8Array): DecodedReceipt {
     throw new DecodeReceiptError("input", "receipt is empty (0 bytes)");
   }
 
-  // Tag tolerance: parseReceipt accepts tagged and untagged; record which we
-  // got. Tag 18 with a 1-byte argument encodes as the initial byte 0xd2.
+  // A -01 receipt of inclusion is tag 18 (the decoder requires it), which
+  // with a 1-byte argument is the initial byte 0xd2.
   const tag = receiptBytes[0] === 0xd2 ? COSE_SIGN1_TAG : null;
 
-  let parsed: ReturnType<typeof parseReceipt>;
+  let parsed: ReturnType<typeof decodeInclusionReceipt>;
   try {
-    parsed = parseReceipt(receiptBytes);
+    parsed = decodeInclusionReceipt(receiptBytes);
   } catch (error) {
     throw classifyParseError(error);
   }
-  const [protectedBstr, unprotectedRaw, payload, signature] = parsed.coseSign1;
+  const protectedBstr = parsed.protectedHeader;
+  const { payload, signature } = parsed;
+  const firstProof = parsed.proofs[0];
+  if (firstProof === undefined) {
+    throw new DecodeReceiptError(
+      "inclusion-proof",
+      "the receipt carries no inclusion proof at header 396",
+    );
+  }
 
-  // The protected header is the SIGNED bytes; parseReceipt keeps it opaque
+  // The protected header is the SIGNED bytes; decodeInclusionReceipt keeps it opaque
   // deliberately. Open it here for display only — nothing downstream of this
   // function feeds a verification decision.
   let protectedMap: Map<unknown, unknown>;
   try {
-    const decoded = decodeCborDeterministic(protectedBstr);
-    if (!(decoded instanceof Map)) {
-      throw new Error(
-        `expected a CBOR map, got ${decoded === null ? "null" : typeof decoded}`,
-      );
-    }
-    protectedMap = decoded;
+    protectedMap = walkProtectedHeader(protectedBstr);
   } catch (error) {
     throw new DecodeReceiptError(
       "protected-header",
-      `protected header is not a canonical CBOR map: ${
+      `protected header is refused (ADR-0072 D6 as ADR-0075 amends it): ${
         error instanceof Error ? error.message : String(error)
       }`,
     );
@@ -460,7 +482,9 @@ export function decodeReceipt(receiptBytes: Uint8Array): DecodedReceipt {
     }
   }
 
-  const unprotectedMap = coseUnprotectedToMap(unprotectedRaw);
+  // `extras` is every unprotected label but 396, whose proofs `inclusion`
+  // shows; the decoder has already refused a non-integer label.
+  const unprotectedMap = parsed.extras;
   const unprotectedEntries: DecodedHeaderEntry[] = [];
   let delegation: DecodedReceipt["unprotected"]["delegation"] = null;
   let peakReceipts: DecodedReceipt["unprotected"]["peakReceipts"] = null;
@@ -476,9 +500,8 @@ export function decodeReceipt(receiptBytes: Uint8Array): DecodedReceipt {
     }
   }
 
-  const path = parsed.proof.path.map(bytesToHex);
-  const peakHex =
-    parsed.explicitPeak !== null ? bytesToHex(parsed.explicitPeak) : null;
+  const path = firstProof.path.map(bytesToHex);
+  const tsLeafData = firstProof.tsLeafData;
 
   return {
     byteLength: receiptBytes.length,
@@ -497,7 +520,7 @@ export function decodeReceipt(receiptBytes: Uint8Array): DecodedReceipt {
       peakReceipts,
     },
     payload:
-      payload instanceof Uint8Array
+      payload !== null
         ? {
             detached: false,
             byteLength: payload.length,
@@ -506,15 +529,18 @@ export function decodeReceipt(receiptBytes: Uint8Array): DecodedReceipt {
         : { detached: true },
     signature: { byteLength: signature.length, hex: bytesToHex(signature) },
     inclusion: {
-      // parseReceipt always sets mmrIndex; merklelog's Proof marks it optional.
-      mmrIndex: (parsed.proof.mmrIndex ?? 0n).toString(10),
+      proofCount: parsed.proofs.length,
+      mmrIndex: firstProof.mmrIndex.toString(10),
       pathLength: path.length,
       path,
-      peakHex,
-      peakSource:
-        peakHex !== null
-          ? "payload"
-          : "derived at verify time (detached payload)",
+      tsLeafData:
+        tsLeafData === null
+          ? null
+          : {
+              hex: bytesToHex(tsLeafData),
+              version: tsLeafData[0] ?? null,
+              idtimestamp: idtimestampOf(tsLeafData),
+            },
     },
   };
 }

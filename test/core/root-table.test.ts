@@ -69,7 +69,6 @@ async function run(
   return verifyGrantReceipt({
     receipt: c.receipt,
     committedGrant: c.committedGrant,
-    entryId: c.entryId,
     trust,
   });
 }
@@ -183,7 +182,6 @@ describe("the separation at known-accumulator", () => {
     const anchored = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant: c.committedGrant,
-      entryId: c.entryId,
       trust: { root: "known-accumulator", accumulator: foreign },
     });
     expect(cell(anchored)).toEqual(PEAK_MISS);
@@ -274,7 +272,6 @@ describe("the separation at known-accumulator", () => {
     const r = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant: c.committedGrant,
-      entryId: c.entryId,
       trust: { root: "known-accumulator", accumulator: stale },
     });
     expect(r.ok).toBe(false);

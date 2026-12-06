@@ -56,6 +56,9 @@ export type QuestionsInput = {
   /** True when the receipt's COSE payload is detached (null) — the condition
    *  that makes the stage collapse possible at all. */
   detachedPayload: boolean;
+  /** The statement was refused at the envelope, before the receipt was
+   *  decoded: no signature, peak or proof was evaluated. */
+  entryRefused?: boolean | undefined;
   /** Set only at the accumulator/checkpoint roots: did the recomputed peak
    *  match a trusted accumulator? `undefined` means the check never ran. */
   anchored?: boolean | undefined;
@@ -145,6 +148,26 @@ function chainUnboundNote(root: RootName): string {
 
 const NOT_ANSWERED: QuestionStatus = "not_answered_by_this_root";
 
+/**
+ * What an entry was refused for, keyed on the reason and the input kind: a
+ * grant is refused by the field rules (`grant_payload_mismatch`, ADR-0076) or
+ * for its receipt count, a statement or a grant's envelope by the D2 rules.
+ */
+function refusedFor(input: QuestionsInput): string {
+  const noun = input.kind === "grant" ? "grant" : "statement";
+  if (input.reason === "grant_payload_mismatch") {
+    return `the ${noun} was refused by the field rules`;
+  }
+  if (input.reason === "receipt_count") {
+    return `the ${noun} was refused for its receipt count`;
+  }
+  return `the ${noun} was refused at the envelope`;
+}
+
+function entryRefusedNote(input: QuestionsInput): string {
+  return `${refusedFor(input)} before the receipt was read, so no signature or peak was evaluated`;
+}
+
 const ROOT_ANCHOR_NOTE: Record<RootName, string> = {
   genesis: "trust root derived from the log's genesis document",
   "known-log-key": "trust root is a log owner key you supplied out of band",
@@ -168,6 +191,9 @@ function answer(status: QuestionStatus, note: string): QuestionAnswer {
  * real answers; the note says which one you got.
  */
 function sealing(input: QuestionsInput): QuestionAnswer {
+  if (input.entryRefused === true) {
+    return answer(NOT_ANSWERED, entryRefusedNote(input));
+  }
   const anchoredRoot = rootAnswersSplitView(input.root);
   if (
     input.ok &&
@@ -240,6 +266,9 @@ function sealing(input: QuestionsInput): QuestionAnswer {
  * trusts independently of the log operator can answer it.
  */
 function splitView(input: QuestionsInput): QuestionAnswer {
+  if (input.entryRefused === true) {
+    return answer(NOT_ANSWERED, entryRefusedNote(input));
+  }
   if (!rootAnswersSplitView(input.root)) {
     return answer(
       NOT_ANSWERED,
@@ -279,6 +308,12 @@ function appendAuthority(input: QuestionsInput): QuestionAnswer {
       "verify_receipt checks a payload leaf and walks no grant chain; use verify_grant_receipt for the append-authority question",
     );
   }
+  if (input.entryRefused === true) {
+    return answer(
+      "failed",
+      `${refusedFor(input)} before the receipt was read, so whether this log admitted it was not checked`,
+    );
+  }
   if (input.stage === "parse") {
     return answer(
       NOT_ANSWERED,
@@ -288,37 +323,63 @@ function appendAuthority(input: QuestionsInput): QuestionAnswer {
   return input.ok
     ? answer(
         "ok",
-        "the leaf commits exactly the grant you supplied, so that grant was admitted to this log",
+        "the leaf commits the inner hash of this grant's -65538 fields (ADR-0072 D3) at the idtimestamp the receipt holds, so that grant was admitted to this log",
       )
     : answer(
         "failed",
-        "the leaf does not commit the grant you supplied at this idtimestamp",
+        "the leaf does not commit the inner hash of this grant's -65538 fields at the idtimestamp the receipt holds",
       );
 }
 
 /**
  * `attribution` — who was authorised to sign THIS leaf?
  *
- * Answered from the leaf bytes on the endorsed-leaf path: the leaf commits
- * `SHA-256(idtimestamp ‖ SHA-256(payload))`, so a passing binding stage says
- * the exact bytes you hold were sequenced at the exact idtimestamp you
- * claimed. Nothing weaker, and nothing stronger.
+ * Answered from the leaf bytes on the endorsed-leaf path, and the leaf
+ * commits different things by input kind (ADR-0072 D2, D3):
+ *
+ * - a statement: the entry-digest, the data-hash of the strict envelope
+ *   (protected header, payload and signature; the unprotected header is
+ *   ignored, ADR-0077 D4);
+ * - a grant: the inner hash of its packed `-65538` fields (D3). Its protected
+ *   header and the owner's signature are neither committed nor checked here.
+ *
+ * Both commit at the idtimestamp the receipt's ts-leaf-data holds (D1). A
+ * passing binding stage says exactly that. Nothing weaker, and nothing
+ * stronger.
  */
 function attribution(input: QuestionsInput): QuestionAnswer {
+  const grant = input.kind === "grant";
+  if (input.entryRefused === true) {
+    return answer(
+      "failed",
+      `${refusedFor(input)} before the receipt was read, so whether the leaf commits it was not checked`,
+    );
+  }
   if (input.stage === "parse") {
     return answer(
       NOT_ANSWERED,
       "the receipt did not decode, so nothing was bound to anything",
     );
   }
+  if (grant) {
+    return input.ok
+      ? answer(
+          "ok",
+          "the leaf commits the inner hash of this grant's -65538 fields (ADR-0072 D3) at the idtimestamp the receipt holds; the owner signature and the rest of the grant envelope are neither committed nor checked here",
+        )
+      : answer(
+          "failed",
+          "the leaf does not commit the inner hash of this grant's -65538 fields at the idtimestamp the receipt holds",
+        );
+  }
   return input.ok
     ? answer(
         "ok",
-        "the leaf commits these exact bytes at this exact idtimestamp",
+        "the leaf commits this statement's entry-digest (protected header, payload and signature; the unprotected header is ignored) at the idtimestamp the receipt holds",
       )
     : answer(
         "failed",
-        "the leaf does not commit these bytes at this idtimestamp",
+        "the leaf does not commit this statement's entry-digest at the idtimestamp the receipt holds",
       );
 }
 
@@ -342,7 +403,7 @@ export function diagnosticsFor(input: QuestionsInput): Diagnostic[] {
   const out: Diagnostic[] = [];
   const anchoredRoot = rootAnswersSplitView(input.root);
 
-  if (!anchoredRoot && input.detachedPayload) {
+  if (!anchoredRoot && input.detachedPayload && input.entryRefused !== true) {
     out.push({
       code: "detached_payload_stage_collapse",
       message:
@@ -453,8 +514,8 @@ export function diagnosticsFor(input: QuestionsInput): Diagnostic[] {
     out.push({
       code: "grant_authority_not_checked_for_payload_receipt",
       message:
-        "verify_receipt proves that these payload bytes were sequenced at this idtimestamp. " +
-        "It does not check that whoever registered them held a grant to write to this log; " +
+        "verify_receipt proves that this statement's entry-digest (protected header, payload and signature; the unprotected header is ignored) was sequenced at the idtimestamp the receipt holds. " +
+        "It does not check that whoever registered it held a grant to write to this log; " +
         "that is verify_grant_receipt's question.",
     });
   }

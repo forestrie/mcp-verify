@@ -56,7 +56,7 @@ export type { RecomputedPeak } from "./peak.js";
 export { recomputeReceiptPeak } from "./peak.js";
 
 export type { VerifyReceiptInput } from "./verify-receipt.js";
-/** Payload receipt: exact registered payload + entry id + root.
+/** Statement receipt: the Signed Statement as registered + root.
  *  Mirrors `forestrie verify`. */
 export { verifyReceipt } from "./verify-receipt.js";
 

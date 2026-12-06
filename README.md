@@ -37,7 +37,7 @@ stops, and what a receipt contains: [TRANSPARENCY.md](TRANSPARENCY.md).
 
 | Tool                   | Reference verb                    | What it answers                                                              |
 | ---------------------- | --------------------------------- | ---------------------------------------------------------------------------- |
-| `verify_receipt`       | `forestrie verify`                | Were these exact payload bytes sequenced at this entry id?                   |
+| `verify_receipt`       | `forestrie verify`                | Was this Signed Statement, exactly as registered, sequenced in this log?     |
 | `verify_grant_receipt` | `forestrie verify-grant`          | Was this grant admitted to this log — i.e. was the signer entitled to write? |
 | `verify_self`          | `forestrie verify`                | Does this package's own release receipt vouch for the bytes it ships?        |
 | `decode_receipt`       | `forestrie decode-receipt --json` | What is actually in this receipt? (Renders the CBOR only. Verifies nothing.) |
@@ -146,11 +146,11 @@ constructs only the stdio transport. The verification core never imports
 the SDK, and the browser-safety gate enforces that, so importing the
 package's `"."` export gives you the arithmetic without any of it.
 
-## Bundled resources, and the two calls they make runnable
+## Bundled resources, and the call they make runnable
 
 The tarball ships its fixtures as `forestrie://fixtures/…` MCP resources,
-so an agent that holds nothing of its own can run a real verification.
-Two calls reach a pass from resources alone; both are asserted by
+so an agent that holds nothing of its own can run a real verification. The
+call below reaches a pass from resources alone; it is asserted by
 `test/node/mcp-smoke.test.ts`.
 
 **A grant receipt at the genesis root** — `verify_grant_receipt` with:
@@ -159,42 +159,26 @@ Two calls reach a pass from resources alone; both are asserted by
 | ---------------- | -------------------------------------------------------------------------------- |
 | `receipt`        | `golden/grant-receipt.cbor`                                                      |
 | `committedGrant` | `golden/committed-grant.cbor` (derived from `golden/manifest.json` at read time) |
-| `entryId`        | the text of `golden/entry-id.txt`                                                |
 | `trust`          | `{root: "genesis", genesis: golden/grant-genesis.cbor}`                          |
 
 Result: `verify-grant: PASS · root=genesis · sealing ok, split-view not
 answered at this root, append-authority ok, attribution ok`.
 
-**A payload receipt at an accumulator root, offline, against a real
-anchor** — `verify_receipt` with the lane-A bundle
-([fixtures/lane-a/PROVENANCE.md](fixtures/lane-a/PROVENANCE.md)): a real
-receipt from a public lane and the accumulator the univocity contract had
-published for its log at block 46770471, captured by an independent chain
-read. (That lane's content was reset on 2026-09-20; the bytes still verify,
-the URLs they came from no longer resolve.)
+No call takes an entry id: the idtimestamp and the MMR index are read from
+the receipt's inclusion proof (draft -01, ts-leaf-data), so a statement
+receipt is `verify_receipt` with `receipt`, `statement` (the Signed
+Statement exactly as registered) and `trust`.
 
-| Argument  | Resource                                                            |
-| --------- | ------------------------------------------------------------------- |
-| `receipt` | `lane-a/receipt.cbor`                                               |
-| `payload` | `lane-a/statement.cose`                                             |
-| `entryId` | the text of `lane-a/entry-id.txt`                                   |
-| `trust`   | `{root: "known-accumulator", accumulator: lane-a/accumulator.cbor}` |
+The package no longer bundles a receipt from a public lane to verify
+against a real chain read. The one it shipped for draft -00 cannot verify
+under -01, and a -01 capture needs a lane that runs -01. When one does, a
+bundle captured from it goes back under `fixtures/lane-a/`.
 
-Result: `verify: PASS · root=known-accumulator · sealing ok, split-view
-ok, append-authority ok, attribution ok`, with `anchor.matchedPeak` set.
-Unlike the `demo`'s self-derived snapshot, this anchor is the contract's
-published state, so the split-view answer is evidence as of that block.
-The same receipt passes under `{root: "known-log-key", keyXy: {b64: <text
-of lane-a/log-key.xy.b64>}}` and reports `delegation_invalid` under
-`{root: "genesis", genesis: lane-a/genesis.cbor}`, because its log is a
-grandchild of the forest root ([docs/self-registration.md](docs/self-registration.md)).
-
-A resource's bytes are passed back as `{b64: <the blob>}`; a text
-resource such as `lane-a/log-key.xy.b64` is base64 text already, so its
-text goes in `b64` as is. `golden/burial/public-key.xy.b64` offers the
-burial chain's root key the same way, so `checkpoint-chain` can be driven
-from resources — to its documented negative verdict, since the burial
-bundle ships no leaf preimage.
+A resource's bytes are passed back as `{b64: <the blob>}`; a text resource
+such as `golden/burial/public-key.xy.b64` is base64 text already, so its text
+goes in `b64` as is. That resource offers the burial chain's root key, so
+`checkpoint-chain` can be driven from resources, to its documented negative
+verdict, since the burial bundle ships no leaf preimage.
 
 ## Registry
 

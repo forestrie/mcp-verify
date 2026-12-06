@@ -1,15 +1,17 @@
 /**
- * Payload receipt verification, all four roots. Mirrors `forestrie verify` —
- * the generic, SCITT-compatible path: the leaf commits
- * `SHA-256(idtimestamp ‖ SHA-256(payload))` and the caller passes the EXACT
- * registered payload bytes.
+ * Statement receipt verification, all four roots. Mirrors `forestrie verify`:
+ * the generic, SCITT-compatible path. The leaf commits the statement's
+ * entry-digest (protocol ADR-0072 D2: the CCF data-hash of the strict COSE
+ * envelope) at the idtimestamp its ts-leaf-data holds (D1), and the caller
+ * passes the Signed Statement as registered.
  *
  * Why this and `verify-grant-receipt.ts` are separate functions: see that
  * file's header.
  */
 import {
   decodeTrustRootFromGenesis,
-  entryIdHexToIdtimestampBe8,
+  ReceiptRefusal,
+  statementEntryDigest,
   verifyReceiptOffline,
   verifyReceiptOfflineWithKeys,
   type Ks256Attestation,
@@ -35,10 +37,13 @@ import {
 
 export type VerifyReceiptInput = {
   receipt: Uint8Array;
-  /** The EXACT registered payload whose SHA-256 is the leaf ContentHash. */
-  payload: Uint8Array;
-  /** 32 lowercase hex = idtimestamp_be8 ‖ mmrIndex_be8. */
-  entryId: string;
+  /**
+   * The Signed Statement as registered (a COSE_Sign1, tagged or not). Its
+   * entry-digest is the leaf's committed value (D2), so a statement carrying
+   * receipts or other unprotected labels gives the same digest. The
+   * idtimestamp and MMR index are read from the receipt (D1), never given.
+   */
+  statement: Uint8Array;
   trust: TrustRoot;
   /**
    * Optional ERC-1271 attestation artifact (`encodeKs256Attestation` bytes)
@@ -54,14 +59,6 @@ export type VerifyReceiptInput = {
    */
   ks256Attestations?: readonly Uint8Array[];
 };
-
-/** SHA-256 over the payload — the leaf's inner ContentHash. */
-async function innerHash(payload: Uint8Array): Promise<Uint8Array> {
-  // The copy pins the generic to ArrayBuffer for the dom BufferSource type.
-  return new Uint8Array(
-    await crypto.subtle.digest("SHA-256", new Uint8Array(payload)),
-  );
-}
 
 async function rootKeysFor(trust: TrustRoot): Promise<RootVerifyKey[]> {
   const keys: RootVerifyKey[] = [];
@@ -83,17 +80,21 @@ export async function verifyReceipt(
   const root = input.trust.root;
   const detachedPayload = isDetachedPayload(input.receipt);
 
-  let idtimestampBe8: Uint8Array;
+  // The envelope refusals (D2) are verdicts at the binding stage, as
+  // receipt-verify reports them at the roots it dispatches itself.
+  let entryDigest: Uint8Array;
   try {
-    idtimestampBe8 = entryIdHexToIdtimestampBe8(input.entryId);
+    entryDigest = await statementEntryDigest(input.statement);
   } catch (err) {
-    return inputFailureResult(
-      root,
-      "payload",
-      `entryId must be 32 lowercase hex (idtimestamp_be8 ‖ mmrIndex_be8): ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
+    if (err instanceof ReceiptRefusal) {
+      return assembleResult({
+        root,
+        kind: "payload",
+        result: { ok: false, stage: "binding", reason: err.reason },
+        detachedPayload,
+      });
+    }
+    throw err;
   }
 
   try {
@@ -105,8 +106,7 @@ export async function verifyReceipt(
           verifyReceiptOffline({
             genesisCbor,
             receiptCbor: input.receipt,
-            payload: input.payload,
-            idtimestampBe8,
+            statement: input.statement,
             ...(atts.length > 0 ? { ks256Attestations: atts } : {}),
           });
         const result = await call(plan.attestations);
@@ -132,8 +132,7 @@ export async function verifyReceipt(
           remapKnownKeyFailure(
             await verifyReceiptOfflineWithKeys({
               receiptCbor: input.receipt,
-              payload: input.payload,
-              idtimestampBe8,
+              statement: input.statement,
               trustKeys: [knownKey],
               ...(atts.length > 0 ? { ks256Attestations: atts } : {}),
               ...(plan.forestGenesisCbor !== undefined
@@ -159,8 +158,7 @@ export async function verifyReceipt(
       case "known-accumulator": {
         const { result, anchor } = await verifyAtKnownAccumulator({
           receiptCbor: input.receipt,
-          idtimestampBe8,
-          inner: await innerHash(input.payload),
+          entryDigest,
           accumulatorBytes: input.trust.accumulator,
         });
         return assembleResult({
@@ -175,8 +173,7 @@ export async function verifyReceipt(
         const rootKeys = await rootKeysFor(input.trust);
         const chain = await verifyAtCheckpointChain({
           receiptCbor: input.receipt,
-          idtimestampBe8,
-          inner: await innerHash(input.payload),
+          entryDigest,
           checkpoints: input.trust.checkpoints,
           rootKeys,
           attestation: plan,

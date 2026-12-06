@@ -19,18 +19,13 @@ import {
   type VerifyResult,
 } from "../core/index.js";
 import {
+  decodeInclusionReceipt,
+  encodeInclusionReceipt,
   encodeKnownAccumulator,
-  entryIdHexToIdtimestampBe8,
   grantCommitmentHashFromGrant,
 } from "@forestrie/receipt-verify";
 import { decodeGrantPayload } from "@forestrie/encoding";
-import {
-  GOLDEN_MANIFEST,
-  fromHex,
-  goldenCommittedGrant,
-  goldenEntryId,
-  readFixture,
-} from "./fixtures.js";
+import { goldenCommittedGrant, readFixture } from "./fixtures.js";
 
 export type Writer = (line: string) => void;
 
@@ -45,13 +40,23 @@ function tamperSignature(receipt: Uint8Array): Uint8Array {
   return out;
 }
 
-/** Alter the idtimestamp half of the entry id — a different tamper entirely,
- *  and the one whose indistinguishability is the point. */
-function tamperEntryId(entryId: string): string {
-  const idt = fromHex(GOLDEN_MANIFEST.idtimestampBe8Hex);
-  idt[7] = (idt[7] ?? 0) ^ 0x01;
-  const hex = Array.from(idt, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `${hex}${entryId.slice(16)}`;
+/** Alter the idtimestamp in the receipt's ts-leaf-data (ADR-0072 D1) — a
+ *  different tamper entirely, and the one whose indistinguishability is the
+ *  point. The signature and the path are untouched; only the leaf the
+ *  verifier rebuilds from the receipt changes. */
+function tamperIdtimestamp(receipt: Uint8Array): Uint8Array {
+  const decoded = decodeInclusionReceipt(receipt);
+  const { payload: _payload, ...rest } = decoded;
+  return encodeInclusionReceipt({
+    ...rest,
+    proofs: decoded.proofs.map((proof) => {
+      if (proof.tsLeafData === null) return proof;
+      const tsLeafData = proof.tsLeafData.slice();
+      tsLeafData[tsLeafData.length - 1] =
+        (tsLeafData[tsLeafData.length - 1] ?? 0) ^ 0x01;
+      return { ...proof, tsLeafData };
+    }),
+  });
 }
 
 function printResult(write: Writer, label: string, r: VerifyResult): void {
@@ -95,8 +100,7 @@ function printResult(write: Writer, label: string, r: VerifyResult): void {
 async function deriveSnapshot(): Promise<Uint8Array> {
   const { peak, leafIndex } = await recomputeReceiptPeak({
     receiptCbor: RECEIPT(),
-    idtimestampBe8: entryIdHexToIdtimestampBe8(goldenEntryId()),
-    inner: await grantCommitmentHashFromGrant(
+    entryDigest: await grantCommitmentHashFromGrant(
       decodeGrantPayload(goldenCommittedGrant()),
     ),
   });
@@ -119,12 +123,11 @@ export async function runDemo(write: Writer): Promise<number> {
   const genesis = GENESIS();
   const receipt = RECEIPT();
   const committedGrant = goldenCommittedGrant();
-  const entryId = goldenEntryId();
 
   write("");
   write("@forestrie/mcp-verify — two trust roots over the bundled fixtures");
   write("");
-  write("No network. No account. No key. No backend. These 118 bytes of");
+  write("No network. No account. No key. No backend. These 133 bytes of");
   write("receipt and 160 bytes of genesis ship inside the package.");
   write("");
 
@@ -132,13 +135,11 @@ export async function runDemo(write: Writer): Promise<number> {
     trust: TrustRoot,
     over: Partial<{
       receipt: Uint8Array;
-      entryId: string;
     }> = {},
   ) =>
     verifyGrantReceipt({
       receipt: over.receipt ?? receipt,
       committedGrant,
-      entryId: over.entryId ?? entryId,
       trust,
     });
 
@@ -155,8 +156,8 @@ export async function runDemo(write: Writer): Promise<number> {
   );
   printResult(
     write,
-    "the same receipt, a wrong IDTIMESTAMP:",
-    await at(genesisRoot, { entryId: tamperEntryId(entryId) }),
+    "the same receipt, a wrong IDTIMESTAMP in its ts-leaf-data:",
+    await at(genesisRoot, { receipt: tamperIdtimestamp(receipt) }),
   );
 
   write("Look at those last two. Different tampers. Same answer:");
@@ -197,8 +198,8 @@ export async function runDemo(write: Writer): Promise<number> {
   );
   printResult(
     write,
-    "the same receipt, a wrong IDTIMESTAMP:",
-    await at(accumulatorRoot, { entryId: tamperEntryId(entryId) }),
+    "the same receipt, a wrong IDTIMESTAMP in its ts-leaf-data:",
+    await at(accumulatorRoot, { receipt: tamperIdtimestamp(receipt) }),
   );
 
   write("Same bytes. More questions answered. split-view went from");

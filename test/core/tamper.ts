@@ -16,8 +16,11 @@ import {
   fromHex,
   readFixture,
 } from "../../src/node/fixtures.js";
-import { encodeGrantPayloadV0Canonical } from "@forestrie/encoding";
-import { parseReceipt } from "@forestrie/receipt-verify";
+import { encodeGrantPayload } from "@forestrie/encoding";
+import {
+  decodeInclusionReceipt,
+  encodeInclusionReceipt,
+} from "@forestrie/receipt-verify";
 
 export type TamperName =
   | "clean"
@@ -42,14 +45,12 @@ export type GrantCase = {
   name: TamperName;
   receipt: Uint8Array;
   committedGrant: Uint8Array;
-  entryId: string;
   /** One line saying what was changed and why it is interesting. */
   what: string;
 };
 
 const RECEIPT = readFixture("golden/grant-receipt.cbor");
 export const GENESIS = readFixture("golden/grant-genesis.cbor");
-const ENTRY_ID = `${GOLDEN_MANIFEST.idtimestampBe8Hex}0000000000000001`;
 
 /**
  * Flip a byte inside the COSE signature.
@@ -73,8 +74,8 @@ function tamperSignature(receipt: Uint8Array): Uint8Array {
  * that stops tampering is worse than no test.
  */
 function tamperInclusionPath(receipt: Uint8Array): Uint8Array {
-  const parsed = parseReceipt(receipt);
-  const node = parsed.proof.path[0];
+  const parsed = decodeInclusionReceipt(receipt);
+  const node = parsed.proofs[0]?.path[0];
   if (node === undefined) {
     throw new Error("golden receipt has an empty inclusion path");
   }
@@ -102,22 +103,34 @@ function tamperCommittedGrant(): Uint8Array {
   const grant = goldenGrant();
   const data = fromHex(GOLDEN_MANIFEST.grantDataHex);
   data[0] = (data[0] ?? 0) ^ 0xff;
-  return encodeGrantPayloadV0Canonical({ ...grant, grantData: data });
+  return encodeGrantPayload({ ...grant, grantData: data });
 }
 
-/** `wrong[7] ^= 0x01` — exactly canopy's golden-vectors.test.ts:78-88. */
-function tamperIdtimestamp(entryId: string): string {
-  const idt = fromHex(GOLDEN_MANIFEST.idtimestampBe8Hex);
-  idt[7] = (idt[7] ?? 0) ^ 0x01;
-  const hex = Array.from(idt, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `${hex}${entryId.slice(16)}`;
+/**
+ * Alter the idtimestamp in the receipt's ts-leaf-data (the last byte's low
+ * bit). The signature and the path are untouched; only the leaf a verifier
+ * rebuilds from the receipt moves (ADR-0072 D1).
+ */
+export function tamperIdtimestamp(receipt: Uint8Array): Uint8Array {
+  const decoded = decodeInclusionReceipt(receipt);
+  const { payload: _payload, ...rest } = decoded;
+  return encodeInclusionReceipt({
+    ...rest,
+    proofs: decoded.proofs.map((proof) => {
+      const tsLeafData = proof.tsLeafData?.slice() ?? null;
+      if (tsLeafData !== null) {
+        tsLeafData[tsLeafData.length - 1] =
+          (tsLeafData[tsLeafData.length - 1] ?? 0) ^ 0x01;
+      }
+      return { ...proof, tsLeafData };
+    }),
+  });
 }
 
 export function grantCases(): GrantCase[] {
   const clean = {
     receipt: RECEIPT,
     committedGrant: goldenCommittedGrant(),
-    entryId: ENTRY_ID,
   };
   return [
     { name: "clean", ...clean, what: "the frozen golden vectors, untouched" },
@@ -142,8 +155,8 @@ export function grantCases(): GrantCase[] {
     {
       name: "idtimestamp",
       ...clean,
-      entryId: tamperIdtimestamp(ENTRY_ID),
-      what: "the entry id's idtimestamp altered (low bit of byte 7)",
+      receipt: tamperIdtimestamp(RECEIPT),
+      what: "the receipt's ts-leaf-data idtimestamp altered (low bit)",
     },
     {
       name: "truncation",

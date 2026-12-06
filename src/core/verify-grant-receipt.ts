@@ -1,34 +1,34 @@
 /**
  * Grant receipt verification, all four roots. Mirrors `forestrie verify-grant`.
  *
- * Two verify functions rather than one with a union, because the leaf
- * commitment preimage differs — a payload receipt commits `SHA-256(payload)`,
- * a grant receipt commits the grant commitment hash. The `forestrie` CLI
- * makes the same split, as `verify` and `verify-grant`.
+ * Two verify functions rather than one with a union, because the entry-digest
+ * differs: a statement's is D2's data-hash of the strict envelope, a grant's
+ * is the inner hash of its packed fields (protocol ADR-0072 D3). The
+ * `forestrie` CLI makes the same split, as `verify` and `verify-grant`.
  *
- * Under the known-accumulator root the two differ only in the leaf hash.
+ * Under the known-accumulator root the two differ only in the entry-digest.
  * `@forestrie/receipt-verify` has one
  * `verifyReceiptOfflineAgainstKnownAccumulator` for both receipt kinds, and
- * the caller supplies the leaf's inner hash: `SHA-256(payload)` for a payload
- * receipt, `grantCommitmentHashFromGrant(grant)` for a grant receipt. There
- * is no grant-specific entry point.
+ * the caller supplies the entry-digest: `statementEntryDigest(statement)` for
+ * a statement receipt, `grantCommitmentHashFromGrant(grant)` for a grant
+ * receipt. There is no grant-specific entry point. The idtimestamp comes from
+ * the receipt in every case (D1).
  */
 import {
   decodeForestrieGrantCose,
   decodeTrustRootFromGenesis,
-  entryIdHexToIdtimestampBe8,
+  readStatementEnvelope,
+  readUnprotectedHeader,
   grantCommitmentHashFromGrant,
+  grantFieldsInnerHash,
+  ReceiptRefusal,
   verifyGrantReceiptOffline,
   verifyGrantReceiptOfflineWithKeys,
   type Ks256Attestation,
   type ReceiptVerifyResult,
   type RootVerifyKey,
 } from "@forestrie/receipt-verify";
-import {
-  decodeCborDeterministic,
-  decodeGrantPayload,
-  type Grant,
-} from "@forestrie/encoding";
+import { decodeGrantPayload, type Grant } from "@forestrie/encoding";
 import type { VerifyResult } from "./result.js";
 import type { TrustRoot } from "./root.js";
 import {
@@ -50,8 +50,6 @@ export type VerifyGrantReceiptInput = {
   receipt: Uint8Array;
   /** Forestrie-Grant COSE Sign1, or raw grant payload CBOR. */
   committedGrant: Uint8Array;
-  /** 32 lowercase hex. Required when the grant is raw rather than COSE. */
-  entryId?: string;
   trust: TrustRoot;
   /**
    * Optional ERC-1271 attestation artifact (`encodeKs256Attestation` bytes)
@@ -69,54 +67,76 @@ export type VerifyGrantReceiptInput = {
 };
 
 /**
- * Does the top-level CBOR item have Forestrie-Grant COSE Sign1's shape — a
- * 4-element array? A raw grant payload is always a CBOR map
- * (`grant-codec.ts`'s `encodeGrantPayload`/`encodeGrantPayloadV0Canonical`
- * both emit one), so an array of 4 can only ever be a Sign1 four-tuple, never
- * raw payload CBOR wearing COSE's clothes. Used to decide whether a
- * `decodeForestrieGrantCose` failure is real (the bytes claimed to be COSE
- * and were not valid) or just a sign the bytes were never COSE to begin with.
+ * Is the top-level CBOR item a map (major type 5)? A raw grant payload is
+ * always a CBOR map (`grant-codec.ts`'s `encodeGrantPayload` emits one), and
+ * a Forestrie-Grant COSE Sign1 never is: it is an array, tagged or not. So
+ * the first item's major type alone picks the path, and a COSE envelope
+ * whose array or tag head is not in shortest form still reaches
+ * `readStatementEnvelope` for its own reason.
+ *
+ * The test reads the head byte and does not decode the item. A transparent
+ * grant's unprotected header is read in any key order (ADR-0072 D4,
+ * ADR-0077), so a deterministic decode of the whole item would send a
+ * conformant grant, whose 394 receipt follows -65538, down the raw path.
  */
-function looksLikeForestrieGrantCose(bytes: Uint8Array): boolean {
-  try {
-    const raw: unknown = decodeCborDeterministic(bytes);
-    return Array.isArray(raw) && raw.length === 4;
-  } catch {
-    return false;
+function looksLikeRawGrantPayload(bytes: Uint8Array): boolean {
+  return bytes.length > 0 && bytes[0]! >> 5 === 5;
+}
+
+/**
+ * A transparent grant carries exactly one receipt at label 394, as a
+ * one-element array of byte strings; a grant verifier refuses any other
+ * count as `receipt_count` (log-authority-and-grants.md section 2.3). An
+ * absent 394 is a count of zero and is refused too, as receipt-verify's
+ * transparent-statement verifier does; the separately supplied receipt does
+ * not relax that.
+ */
+function requireOneReceiptAt394(bytes: Uint8Array): void {
+  const receipts = readUnprotectedHeader(readStatementEnvelope(bytes)).get(
+    394,
+  );
+  if (
+    !Array.isArray(receipts) ||
+    receipts.length !== 1 ||
+    !(receipts[0] instanceof Uint8Array)
+  ) {
+    throw new ReceiptRefusal(
+      "receipt_count",
+      `label 394 must hold exactly one receipt as a byte string, found ${
+        Array.isArray(receipts)
+          ? `${receipts.length} items`
+          : receipts === undefined
+            ? "none"
+            : "a non-array"
+      }`,
+    );
   }
 }
 
 /**
  * Decode grant bytes: Forestrie-Grant COSE Sign1 first, raw payload CBOR
- * second — the same order and the same fallback as
+ * second, the same order and the same fallback as
  * `forestrie-cli/src/lib/verify-inputs.ts:decodeGrantBytes`, so the two agree
  * on what a caller may hand them.
  *
  * A bytestring shaped like a Sign1 four-tuple is dispatched to
- * `decodeForestrieGrantCose` and stays there: if it fails (FOR-580: the
- * embedded grant carries a retired key 7 or 8, say), that failure is
- * surfaced directly rather than swallowed and retried as raw payload CBOR.
- * The old code caught and retried on ANY COSE decode failure, which for a
- * COSE-shaped input meant retrying `decodeGrantPayload` against the same
- * four-element array — always a "must be a CBOR map" failure that named
- * neither the real defect nor the retired key, masking a genuine COSE-path
- * rejection behind a generic "neither COSE nor raw payload" message.
+ * `decodeForestrieGrantCose` and stays there: if it fails (a refused
+ * envelope, or `-65538` fields that are not the payload's preimage), that
+ * failure is surfaced directly rather than swallowed and retried as raw
+ * payload CBOR, which would only mask it behind a generic "must be a CBOR
+ * map" message.
  */
-function decodeCommittedGrant(
-  bytes: Uint8Array,
-  entryId: string | undefined,
-): { grant: Grant; idtimestampBe8: Uint8Array } {
-  if (looksLikeForestrieGrantCose(bytes)) {
+async function decodeCommittedGrant(bytes: Uint8Array): Promise<Grant> {
+  if (!looksLikeRawGrantPayload(bytes)) {
     try {
-      const decoded = decodeForestrieGrantCose(bytes);
-      return {
-        grant: decoded.grant,
-        idtimestampBe8:
-          entryId !== undefined
-            ? entryIdHexToIdtimestampBe8(entryId)
-            : decoded.idtimestampBe8,
-      };
+      // The envelope, then the receipt count, then the field rules: the
+      // reference verifier's order, so the typed reason agrees with it.
+      requireOneReceiptAt394(bytes);
+      const { grant } = await decodeForestrieGrantCose(bytes);
+      return grant;
     } catch (err) {
+      // A refusal is the grant's verdict, reported by the caller by reason.
+      if (err instanceof ReceiptRefusal) throw err;
       throw new VerifyInputError(
         `committedGrant is a Forestrie-Grant COSE Sign1 but failed to decode: ${
           err instanceof Error ? err.message : String(err)
@@ -124,22 +144,22 @@ function decodeCommittedGrant(
       );
     }
   }
-  let grant: Grant;
+  // decodeGrantPayload truncates and pads fields, so the commitment would be
+  // over a canonicalised grant, not the bytes the caller gave. A raw payload
+  // is the -65538 field map itself, so the field rules (ADR-0076 D2;
+  // log-authority-and-grants.md §2.3) run first, before decodeGrantPayload
+  // can throw its own plain error for a field too long or a retired key.
   try {
-    grant = decodeGrantPayload(bytes);
+    await grantFieldsInnerHash(bytes);
+    return decodeGrantPayload(bytes);
   } catch (err) {
+    if (err instanceof ReceiptRefusal) throw err;
     throw new VerifyInputError(
       `committedGrant is neither a Forestrie-Grant COSE Sign1 nor a raw grant payload: ${
         err instanceof Error ? err.message : String(err)
       }`,
     );
   }
-  if (entryId === undefined) {
-    throw new VerifyInputError(
-      "committedGrant is a raw grant payload (no embedded idtimestamp) — supply entryId",
-    );
-  }
-  return { grant, idtimestampBe8: entryIdHexToIdtimestampBe8(entryId) };
 }
 
 async function rootKeysFor(trust: TrustRoot): Promise<RootVerifyKey[]> {
@@ -163,18 +183,26 @@ export async function verifyGrantReceipt(
   const detachedPayload = isDetachedPayload(input.receipt);
 
   let grant: Grant;
-  let idtimestampBe8: Uint8Array;
   try {
-    ({ grant, idtimestampBe8 } = decodeCommittedGrant(
-      input.committedGrant,
-      input.entryId,
-    ));
+    grant = await decodeCommittedGrant(input.committedGrant);
   } catch (err) {
     // The MCP layer validates its own inputs rather than trusting the
     // reference to fail cleanly: forestrie-cli crashes with an uncaught stack
     // trace when the committed grant is missing, even under --json.
     if (err instanceof VerifyInputError) {
       return inputFailureResult(root, "grant", err.message);
+    }
+    // The grant is refused by the field rules (ADR-0076) or the receipt
+    // count: the receipt was never read, so only the reason is reported,
+    // as the statement path reports an envelope refusal.
+    if (err instanceof ReceiptRefusal) {
+      return assembleResult({
+        root,
+        kind: "grant",
+        result: { ok: false, stage: "binding", reason: err.reason },
+        detachedPayload,
+        detail: err.message,
+      });
     }
     throw err;
   }
@@ -189,7 +217,6 @@ export async function verifyGrantReceipt(
             genesisCbor,
             receiptCbor: input.receipt,
             grant,
-            idtimestampBe8,
             ...(atts.length > 0 ? { ks256Attestations: atts } : {}),
           });
         const result = await call(plan.attestations);
@@ -216,7 +243,6 @@ export async function verifyGrantReceipt(
             await verifyGrantReceiptOfflineWithKeys({
               receiptCbor: input.receipt,
               grant,
-              idtimestampBe8,
               trustKeys: [knownKey],
               ...(atts.length > 0 ? { ks256Attestations: atts } : {}),
               ...(plan.forestGenesisCbor !== undefined
@@ -242,8 +268,7 @@ export async function verifyGrantReceipt(
       case "known-accumulator": {
         const { result, anchor } = await verifyAtKnownAccumulator({
           receiptCbor: input.receipt,
-          idtimestampBe8,
-          inner: await grantCommitmentHashFromGrant(grant),
+          entryDigest: await grantCommitmentHashFromGrant(grant),
           accumulatorBytes: input.trust.accumulator,
         });
         return assembleResult({
@@ -258,8 +283,7 @@ export async function verifyGrantReceipt(
         const rootKeys = await rootKeysFor(input.trust);
         const chain = await verifyAtCheckpointChain({
           receiptCbor: input.receipt,
-          idtimestampBe8,
-          inner: await grantCommitmentHashFromGrant(grant),
+          entryDigest: await grantCommitmentHashFromGrant(grant),
           checkpoints: input.trust.checkpoints,
           rootKeys,
           attestation: plan,
@@ -281,6 +305,18 @@ export async function verifyGrantReceipt(
   } catch (err) {
     if (err instanceof VerifyInputError) {
       return inputFailureResult(root, "grant", err.message);
+    }
+    // The grant is refused by the field rules (ADR-0076) or the receipt
+    // count: the receipt was never read, so only the reason is reported,
+    // as the statement path reports an envelope refusal.
+    if (err instanceof ReceiptRefusal) {
+      return assembleResult({
+        root,
+        kind: "grant",
+        result: { ok: false, stage: "binding", reason: err.reason },
+        detachedPayload,
+        detail: err.message,
+      });
     }
     throw err;
   }

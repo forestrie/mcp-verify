@@ -10,8 +10,8 @@
  * no key, whose certificate signature does not ecrecover to it.
  *
  * Ported from canopy's receipt-verify
- * `test/helpers/ks256-delegated-receipt-fixture.ts`, with the peak taken
- * from this package's own `recomputeReceiptPeak` instead of a hasher.
+ * `test/helpers/ks256-delegated-receipt-fixture.ts`; the -01 receipt comes
+ * from `receipt-01.ts` (a two-leaf log, one proof with ts-leaf-data).
  */
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { keccak_256 } from "@noble/hashes/sha3";
@@ -36,7 +36,16 @@ import {
   encodeKs256Attestation,
   type Ks256Attestation,
 } from "@forestrie/receipt-verify";
-import { recomputeReceiptPeak } from "../../src/core/index.js";
+import {
+  encodeInclusionReceipt,
+  encodeTsLeafData,
+} from "@forestrie/receipt-verify";
+import {
+  RECEIPT_PROTECTED_HEADER,
+  signPeak,
+  twoLeafLog,
+  type TwoLeafLog,
+} from "./receipt-01.js";
 
 /** The chain the fixture's genesis binds (Base Sepolia). */
 export const KS256_CHAIN_ID = 84532n;
@@ -44,7 +53,6 @@ export const KS256_CHAIN_ID = 84532n;
 const LOG_ID = "770e8400-e29b-41d4-a716-446655440002";
 const LOG_ID_HEX32 = "770e8400e29b41d4a716446655440002";
 const IDTIMESTAMP_BE8 = new Uint8Array(8).fill(0x02);
-const ENTRY_ID = `${"02".repeat(8)}0000000000000001`;
 
 function newKs256Root(): { sk: Uint8Array; address: Uint8Array } {
   const sk = secp256k1.utils.randomPrivateKey();
@@ -81,14 +89,15 @@ export type Ks256Fixture = {
   rootAddress: Uint8Array;
   /** `0x` + 40 hex, for the `ks256Address` input. */
   rootAddressHex: string;
-  entryId: string;
   idtimestampBe8: Uint8Array;
+  /** The two-leaf log the receipt proves the entry into. */
+  log: TwoLeafLog;
   /** keccak256(Sig_structure) of the certificate. */
   certDigest: Uint8Array;
   /** keccak256 of the certificate signature. */
   certSignatureHash: Uint8Array;
-  /** The receipt's leaf inner hash, as the caller passed it in. */
-  inner: Uint8Array;
+  /** The entry-digest the receipt's leaf commits, as the caller passed it in. */
+  entryDigest: Uint8Array;
   /** The delegated P-256 sealer key pair, and the KS256 cert delegating it. */
   sealer: CryptoKeyPair;
   cert: Uint8Array;
@@ -145,11 +154,11 @@ export async function buildKs256Checkpoint(
 }
 
 /**
- * @param inner - the leaf's inner ContentHash: SHA-256(payload) for a payload
- *   receipt, the grant commitment hash for a grant receipt.
+ * @param entryDigest - the leaf's entry-digest: `statementEntryDigest` for a
+ *   statement receipt, the grant's inner hash for a grant receipt.
  */
 export async function buildKs256Fixture(
-  inner: Uint8Array,
+  entryDigest: Uint8Array,
   opts?: { contractRoot?: boolean; wrongSigner?: boolean },
 ): Promise<Ks256Fixture> {
   const eoa = newKs256Root();
@@ -191,53 +200,20 @@ export async function buildKs256Fixture(
   const certSignature = ks256Sign(signer.sk, tbs.sigStructureBytes);
   const cert = assembleDelegationCertificate(tbs, certSignature);
 
-  const protectedBytes = encodeCborDeterministic(
-    new Map<number, unknown>([[1, -7]]),
-  );
-  const build = (sig: Uint8Array) =>
-    encodeCborDeterministic([
-      protectedBytes,
-      new Map<number, unknown>([
-        [
-          396,
-          new Map<number, unknown>([
-            [
-              -1,
-              [
-                new Map<number, unknown>([
-                  [1, 1n],
-                  [2, [new Uint8Array(32).fill(0x42)]],
-                ]),
-              ],
-            ],
-          ]),
-        ],
-        [1000, cert],
-      ]),
-      null,
-      sig,
-    ]);
-  // The signature covers the peak, which is only knowable once the receipt
-  // (leaf + path) exists: build with a placeholder, recompute, then sign.
-  const { peak } = await recomputeReceiptPeak({
-    receiptCbor: build(new Uint8Array(64)),
-    idtimestampBe8: IDTIMESTAMP_BE8,
-    inner,
+  const log = await twoLeafLog(entryDigest);
+  const receipt = encodeInclusionReceipt({
+    protectedHeader: RECEIPT_PROTECTED_HEADER,
+    extras: new Map<number, unknown>([[1000, cert]]),
+    proofs: [
+      {
+        mmrIndex: log.mmrIndex,
+        path: log.path,
+        tsLeafData: encodeTsLeafData(log.idtimestamp),
+      },
+    ],
+    signature: await signPeak(sealer.privateKey, log.peak),
   });
-  const sigStructure = encodeSigStructure(
-    protectedBytes,
-    new Uint8Array(0),
-    peak,
-  );
-  const es256 = normalizeEs256SignatureLowS(
-    new Uint8Array(
-      await crypto.subtle.sign(
-        { name: "ECDSA", hash: "SHA-256" },
-        sealer.privateKey,
-        new Uint8Array(sigStructure),
-      ),
-    ),
-  );
+  const peak = log.peak;
 
   const genesis = encodeCborDeterministic(
     new Map<number, unknown>([
@@ -251,15 +227,15 @@ export async function buildKs256Fixture(
   );
 
   return {
-    receipt: build(es256),
+    receipt,
     genesis,
     rootAddress,
     rootAddressHex: `0x${hex(rootAddress)}`,
-    entryId: ENTRY_ID,
     idtimestampBe8: IDTIMESTAMP_BE8,
+    log,
     certDigest: keccak_256(tbs.sigStructureBytes),
     certSignatureHash: keccak_256(certSignature),
-    inner,
+    entryDigest,
     sealer,
     cert,
     peak,

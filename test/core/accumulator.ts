@@ -28,13 +28,12 @@
  * demo's second root.
  */
 import {
+  decodeInclusionReceipt,
   encodeKnownAccumulator,
-  entryIdHexToIdtimestampBe8,
   grantCommitmentHashFromGrant,
   type KnownAccumulator,
 } from "@forestrie/receipt-verify";
 import { indexHeight, peakMMRIndexes } from "@forestrie/merklelog";
-import { parseReceipt } from "@forestrie/receipt-verify";
 import { recomputeReceiptPeak } from "../../src/core/index.js";
 import { decodeGrantPayload } from "@forestrie/encoding";
 
@@ -42,13 +41,11 @@ import { decodeGrantPayload } from "@forestrie/encoding";
 export async function recomputePeak(input: {
   receipt: Uint8Array;
   committedGrant: Uint8Array;
-  entryId: string;
 }): Promise<{ peak: Uint8Array; leafIndex: bigint }> {
   const grant = decodeGrantPayload(input.committedGrant);
   return recomputeReceiptPeak({
     receiptCbor: input.receipt,
-    idtimestampBe8: entryIdHexToIdtimestampBe8(input.entryId),
-    inner: await grantCommitmentHashFromGrant(grant),
+    entryDigest: await grantCommitmentHashFromGrant(grant),
   });
 }
 
@@ -82,8 +79,8 @@ export function snapshotOverPeaks(
  * node is a right child when the next index is taller, else a left child.
  */
 export function inclusionWalkNode(receipt: Uint8Array): bigint {
-  const { proof } = parseReceipt(receipt);
-  let i = proof.leafIndex ?? proof.mmrIndex ?? 0n;
+  const proof = decodeInclusionReceipt(receipt).proofs[0]!;
+  let i = proof.mmrIndex;
   let g = indexHeight(i);
   for (let step = 0; step < proof.path.length; step++) {
     i = indexHeight(i + 1n) > g ? i + 1n : i + (2n << BigInt(g));
@@ -124,7 +121,6 @@ export function validAccumulatorFor(
 export async function goldenAccumulatorSnapshot(input: {
   receipt: Uint8Array;
   committedGrant: Uint8Array;
-  entryId: string;
 }): Promise<Uint8Array> {
   const { peak } = await recomputePeak(input);
   const { size, peaks } = validAccumulatorFor(input.receipt, peak);

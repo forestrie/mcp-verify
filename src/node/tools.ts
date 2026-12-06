@@ -199,13 +199,12 @@ const ks256AttestationsInput = z
 
 export const verifyReceiptInputShape = {
   receipt: bytesInput("the COSE receipt"),
-  payload: bytesInput(
-    "the EXACT registered payload bytes whose SHA-256 is the leaf ContentHash",
+  statement: bytesInput(
+    "the Signed Statement exactly as registered (a COSE_Sign1, tagged or " +
+      "not). The leaf commits its entry-digest, the CCF data-hash of the " +
+      "strict envelope; the idtimestamp and MMR index are read from the " +
+      "receipt, so no entry id is taken",
   ),
-  entryId: z
-    .string()
-    .regex(/^[0-9a-f]{32}$/)
-    .describe("32 lowercase hex: idtimestamp_be8 || mmrIndex_be8"),
   trust: TrustRootSchema,
   ks256Attestation: ks256AttestationInput,
   ks256Attestations: ks256AttestationsInput,
@@ -216,11 +215,6 @@ export const verifyGrantReceiptInputShape = {
   committedGrant: bytesInput(
     "Forestrie-Grant COSE Sign1, or raw grant payload CBOR",
   ),
-  entryId: z
-    .string()
-    .regex(/^[0-9a-f]{32}$/)
-    .optional()
-    .describe("required when committedGrant is a raw payload"),
   trust: TrustRootSchema,
   ks256Attestation: ks256AttestationInput,
   ks256Attestations: ks256AttestationsInput,
@@ -434,10 +428,16 @@ export const decodeOutputShape = {
   payload: z.looseObject({ detached: z.boolean() }),
   signature: z.object({ byteLength: z.number(), hex: z.string() }),
   inclusion: z.object({
+    proofCount: z.number(),
     mmrIndex: z.string(),
     pathLength: z.number(),
     path: z.array(z.string()),
-    peakHex: z.string().nullable(),
-    peakSource: z.string(),
+    tsLeafData: z
+      .object({
+        hex: z.string(),
+        version: z.number().nullable(),
+        idtimestamp: z.string().nullable(),
+      })
+      .nullable(),
   }),
 };

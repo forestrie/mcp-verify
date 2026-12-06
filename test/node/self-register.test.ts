@@ -70,7 +70,6 @@ describe("selfRegister --dry-run", () => {
   it("writes the full bundle with no network and no real CLI", async () => {
     const result = await selfRegister({ dryRun: true, outDir });
 
-    expect(result.entryId).toBe("0".repeat(32));
     expect(result.outDir).toBe(outDir);
     expect(result.provenance).toMatchObject({
       name: "@forestrie/mcp-verify",
@@ -82,7 +81,6 @@ describe("selfRegister --dry-run", () => {
       "receipt.cbor",
       "genesis.cbor",
       "log-key.xy.b64",
-      "entry-id.txt",
       "manifest.json",
     ];
     for (const f of files) {
@@ -109,10 +107,6 @@ describe("selfRegister --dry-run", () => {
     for (const f of files.filter((f) => f !== "manifest.json")) {
       expect(manifest.files[f]).toMatch(/^[0-9a-f]{64}$/);
     }
-
-    expect(readFileSync(join(outDir, "entry-id.txt"), "utf8")).toBe(
-      "0".repeat(32),
-    );
 
     // The throwaway dry-run key's public point: still a real 64-byte x‖y,
     // just not tied to any secret.
@@ -158,7 +152,7 @@ describe("selfRegister delegate step", () => {
           writeFileSync(outPathOf(args), "receipt");
           return {
             status: 0,
-            stdout: JSON.stringify({ entryId: "0".repeat(32) }),
+            stdout: JSON.stringify({}),
             stderr: "",
           };
         }
@@ -205,7 +199,7 @@ describe("selfRegister delegate step", () => {
           writeFileSync(outPathOf(args), "receipt");
           return {
             status: 0,
-            stdout: JSON.stringify({ entryId: "0".repeat(32) }),
+            stdout: JSON.stringify({}),
             stderr: "",
           };
         }
@@ -330,32 +324,5 @@ describe("selfRegister failure paths", () => {
     ).rejects.toThrow(
       /DELEGATION_COORDINATOR_URL.*KNOWN_SEALER_KEY.*FORESTRIE_PUBLICATIONS_LOG_ID/,
     );
-  });
-
-  it("register --json output with no entryId is a failure, not a crash", async () => {
-    await expect(
-      selfRegister({
-        dryRun: true,
-        outDir,
-        runCli: (bin: string, args: string[]) => {
-          if (args[0] === "register") {
-            writeFileSync(outPathOf(args), "receipt");
-            return { status: 0, stdout: "{}", stderr: "" };
-          }
-          if (args[0] === "delegate") {
-            return {
-              status: 0,
-              stdout: JSON.stringify({
-                expiresAt: "2026-09-14T00:00:00.000Z",
-                mmrEnd: "1",
-              }),
-              stderr: "",
-            };
-          }
-          writeFileSync(outPathOf(args), "stub-cose");
-          return { status: 0, stdout: "", stderr: "" };
-        },
-      }),
-    ).rejects.toThrow(/entryId/);
   });
 });

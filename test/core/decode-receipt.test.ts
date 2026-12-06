@@ -20,9 +20,8 @@ describe("decodeReceipt — the golden grant receipt", () => {
 
   it("reports the envelope", () => {
     expect(d.byteLength).toBe(RECEIPT.byteLength);
-    // The golden receipt is UNTAGGED (initial byte 0x84 = array(4)), not
-    // tag-18 wrapped. parseReceipt tolerates both; the decoder records which.
-    expect(d.tag).toBeNull();
+    // A -01 receipt of inclusion is tag 18 (initial byte 0xd2).
+    expect(d.tag).toBe(18);
   });
 
   it("names the protected header's algorithm", () => {
@@ -32,34 +31,44 @@ describe("decodeReceipt — the golden grant receipt", () => {
     });
     expect(d.protected.entries).toEqual([
       { label: 1, name: "alg", note: null, value: -7 },
+      {
+        label: 395,
+        name: "verifiable data structure",
+        note: "COSE receipts (draft)",
+        value: 3,
+      },
     ]);
+    expect(d.protected.vds).toEqual({
+      value: 3,
+      name: "MMR profile (draft-ietf-scitt-receipts-mmr-profile-01, codepoint requested)",
+    });
     expect(d.protected.kid).toBeNull();
     expect(d.protected.cwtClaims).toBeNull();
   });
 
-  it("names the unprotected header's verifiable-proofs label", () => {
-    const labels = d.unprotected.entries.map((e) => e.label);
-    expect(labels).toContain(396);
-    const proofs = d.unprotected.entries.find((e) => e.label === 396);
-    expect(proofs?.name).toBe("verifiable proofs");
-    expect(proofs?.note).toBe("COSE receipts (draft)");
+  it("leaves the proofs to `inclusion`, and has no delegation on a root-signed receipt", () => {
+    expect(d.unprotected.entries).toEqual([]);
     expect(d.unprotected.delegation).toBeNull();
     expect(d.unprotected.peakReceipts).toBeNull();
   });
 
-  it("says the payload is detached, and says what that means for the peak", () => {
+  it("says the payload is detached", () => {
     expect(d.payload).toEqual({ detached: true });
-    expect(d.inclusion.peakHex).toBeNull();
-    expect(d.inclusion.peakSource).toBe(
-      "derived at verify time (detached payload)",
-    );
   });
 
-  it("renders the inclusion proof", () => {
+  it("renders the inclusion proof and its ts-leaf-data", () => {
+    expect(d.inclusion.proofCount).toBe(1);
     expect(d.inclusion.mmrIndex).toBe("1");
     expect(d.inclusion.pathLength).toBe(1);
     expect(d.inclusion.path).toHaveLength(1);
     expect(d.inclusion.path[0]).toMatch(/^[0-9a-f]{64}$/);
+    // ts-leaf-data is 0x01 || idtimestamp (ADR-0072 D1); the golden grant's
+    // idtimestamp is 0x0202020202020202.
+    expect(d.inclusion.tsLeafData).toEqual({
+      hex: "010202020202020202",
+      version: 1,
+      idtimestamp: BigInt("0x0202020202020202").toString(10),
+    });
   });
 
   it("renders the signature as hex of the right length for ES256", () => {
@@ -96,18 +105,20 @@ describe("decodeReceipt — failures name the stage that rejected the input", ()
   });
 
   /**
-   * A checkpoint carries a consistency proof at header 396 key -2, not an
-   * inclusion proof at key -1, so `parseReceipt` rejects it. Honest: this is
-   * a receipt decoder, and saying so beats rendering half a checkpoint.
+   * A checkpoint is an untagged COSE_Sign1 carrying a consistency proof at
+   * header 396 key -2, not tag 18 and an inclusion proof at key -1, so
+   * `decodeInclusionReceipt` rejects it. Honest: this is a receipt decoder,
+   * and saying so beats rendering half a checkpoint.
    */
-  it("a checkpoint is refused at the inclusion-proof stage", () => {
+  it("a checkpoint is refused, at the envelope", () => {
     const sth = readFixture("golden/burial/sth-0000.cbor");
     try {
       decodeReceipt(sth);
       expect.unreachable("expected a checkpoint to be refused");
     } catch (err) {
       expect(err).toBeInstanceOf(DecodeReceiptError);
-      expect((err as DecodeReceiptError).stage).toBe("inclusion-proof");
+      expect((err as DecodeReceiptError).stage).toBe("cose-sign1");
+      expect((err as DecodeReceiptError).message).toMatch(/not tag 18/);
     }
   });
 });
@@ -136,10 +147,13 @@ describe("decodeReceipt — failures name the stage that rejected the input", ()
  * about rendered output, and the fix is to settle the wording in the
  * registry and adopt it deliberately, not to weaken the expectation here.
  *
- * No fixture in this repo's suite carries either codepoint (golden, burial
- * and self-bundle all predate WebAuthn delegation and session-key
+ * No fixture in this repo's suite carries either codepoint (golden and burial predate WebAuthn delegation and session-key
  * endorsement), which is exactly why these assert against the label tables
  * `decodeReceipt` renders from rather than through a receipt.
+ *
+ * The strings are the registry's Display name column, which is normative
+ * for rendered output; forestrie-cli's `decode-receipt-labels.ts` is to
+ * carry the same text (its change lands first, FOR-755).
  *
  * Authoritative source:
  * https://github.com/forestrie/protocol/blob/main/spec/label-registry.md
@@ -147,20 +161,30 @@ describe("decodeReceipt — failures name the stage that rejected the input", ()
 describe("decodeReceipt's label registry — codepoints without a golden fixture", () => {
   it("names algorithm -65800 (ALG_ES256_WEBAUTHN, WebAuthn delegation)", () => {
     expect(ALG_NAMES.get(-65800)).toBe(
-      "ES256-WebAuthn (forestrie private-use)",
+      "ES256-WebAuthn (forestrie private-use; delegation proofs, certificates and session-key endorsements, never checkpoint-signing)",
     );
   });
 
-  it("names header label -65801 (the session-key endorsement, TBD2)", () => {
+  it("names header label -65801 as the retired session-key endorsement", () => {
     expect(HEADER_LABELS.get(-65801)).toEqual({
-      name: "session key endorsement",
+      name: "session key endorsement (retired)",
       note: "forestrie private-use",
     });
     // headerLabelInfo() is the actual lookup a header entry's rendering
     // goes through; assert through it too, not just the underlying map.
     expect(headerLabelInfo(-65801)).toEqual({
-      name: "session key endorsement",
+      name: "session key endorsement (retired)",
       note: "forestrie private-use",
     });
+  });
+
+  it("names the -01 labels: receipts at 394, kcwt at 13, -65537 retired", () => {
+    expect(headerLabelInfo(394)).toEqual({
+      name: "receipts",
+      note: "RFC 9942",
+    });
+    expect(headerLabelInfo(13)?.name).toBe("kcwt");
+    expect(headerLabelInfo(-65537)?.name).toBe("idtimestamp (retired)");
+    expect(headerLabelInfo(-65800)?.name).toBe("WebAuthn assertion envelope");
   });
 });

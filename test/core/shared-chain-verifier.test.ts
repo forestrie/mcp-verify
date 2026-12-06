@@ -32,34 +32,44 @@ import {
   type Ks256Fixture,
 } from "./ks256-fixture.js";
 import {
+  FIXTURE_IDTIMESTAMP,
+  RECEIPT_PROTECTED_HEADER,
+  buildStatement,
+  leafAt,
+} from "./receipt-01.js";
+import {
+  encodeInclusionReceipt,
+  encodeTsLeafData,
+  statementEntryDigest,
+} from "@forestrie/receipt-verify";
+import { CborTag } from "@forestrie/encoding";
+import {
   decodeKnownAccumulator,
   encodeKnownAccumulator,
   encodeKs256Attestation,
 } from "@forestrie/receipt-verify";
-import { LANE_A_MANIFEST, readFixture } from "../../src/node/fixtures.js";
-import { univocityLeafHash } from "@forestrie/receipt-verify";
 import { snapshotOverPeaks } from "./accumulator.js";
 
-const PAYLOAD = new TextEncoder().encode("a chain-rooted statement");
+const STATEMENT = buildStatement(
+  new TextEncoder().encode("a chain-rooted statement"),
+);
 
 async function fixture(
   opts?: Parameters<typeof buildKs256Fixture>[1],
 ): Promise<Ks256Fixture> {
-  const inner = new Uint8Array(await crypto.subtle.digest("SHA-256", PAYLOAD));
-  return buildKs256Fixture(inner, opts);
+  return buildKs256Fixture(await statementEntryDigest(STATEMENT), opts);
 }
 
 function run(
   fx: Ks256Fixture,
   trust: TrustRoot,
   atts: { one?: Uint8Array; many?: Uint8Array[] } = {},
-  payload: Uint8Array = PAYLOAD,
+  statement: Uint8Array = STATEMENT,
   receipt: Uint8Array = fx.receipt,
 ): Promise<VerifyResult> {
   return verifyReceipt({
     receipt,
-    payload,
-    entryId: fx.entryId,
+    statement,
     trust,
     ...(atts.one !== undefined ? { ks256Attestation: atts.one } : {}),
     ...(atts.many !== undefined ? { ks256Attestations: atts.many } : {}),
@@ -354,34 +364,22 @@ describe("genesis root: several attestations", () => {
   });
 });
 
-describe("the attached-peak fix (receipt-verify 3.2.0)", () => {
-  /** The fixture receipt with its real peak ATTACHED as the COSE payload. */
-  function withAttachedPeak(fx: Ks256Fixture): Uint8Array {
-    const cose = decodeCborDeterministic(fx.receipt) as unknown[];
-    cose[2] = fx.peak;
-    return encodeCborDeterministic(cose);
+describe("a receipt's attached payload (D10.2)", () => {
+  /** The fixture receipt with a peak ATTACHED as the COSE payload. */
+  function withAttachedPeak(fx: Ks256Fixture, peak: Uint8Array): Uint8Array {
+    const tagged = decodeCborDeterministic(fx.receipt) as CborTag;
+    const cose = [...(tagged.value as unknown[])];
+    cose[2] = peak;
+    return encodeCborDeterministic(new CborTag(18, cose));
   }
 
-  it("known-accumulator: a real anchored peak attached to a receipt for another payload FAILS", async () => {
-    const fx = await fixture();
-    const attached = withAttachedPeak(fx);
-    const trust: TrustRoot = {
-      root: "known-accumulator",
-      accumulator: snapshotOverPeaks([fx.peak], 3n),
-    };
-    // Control: the right payload passes with the attached peak.
-    expect((await run(fx, trust, {}, PAYLOAD, attached)).ok).toBe(true);
-    // The attached peak IS in the accumulator, but this payload's leaf does
-    // not recompute to it. receipt-verify 3.1.0 trusted the attached peak
-    // and passed this; 3.2.0 checks it against leaf + inclusion path.
-    const wrong = new TextEncoder().encode("a different statement");
-    const r = await run(fx, trust, {}, wrong, attached);
-    expect(r.ok).toBe(false);
-    expect(r.anchor?.anchored).toBe(false);
-    expect(r.reason).toBeDefined();
-  });
-
-  it("checkpoint-chain: the peak is recomputed, never read from the receipt", async () => {
+  /**
+   * Forestrie receipts carry no payload (-01, ADR-0072 D10.2): the peak is
+   * always recomputed from the leaf and the path, and an attached one, right
+   * or forged, is refused rather than read. That closes the old attached-peak
+   * hole at every root, the accumulator roots included.
+   */
+  it("is refused at every root, whether the peak is right or forged", async () => {
     const fx = await fixture();
     const root = await newEs256Root();
     const t = leafUnixSeconds(fx);
@@ -391,53 +389,88 @@ describe("the attached-peak fix (receipt-verify 3.2.0)", () => {
       issuedAt: t - 60,
       expiresAt: t + 3600,
     });
-    const trust: TrustRoot = {
-      root: "checkpoint-chain",
-      checkpoints: [await coveringLink(fx, cert)],
-      keyXy: root.keyXy,
-    };
-    const attached = withAttachedPeak(fx);
-    expect((await run(fx, trust, {}, PAYLOAD, attached)).ok).toBe(true);
-    const wrong = new TextEncoder().encode("a different statement");
-    const r = await run(fx, trust, {}, wrong, attached);
+    const roots: TrustRoot[] = [
+      { root: "genesis", genesis: fx.genesis },
+      {
+        root: "known-accumulator",
+        accumulator: snapshotOverPeaks([fx.peak], 3n),
+      },
+      {
+        root: "checkpoint-chain",
+        checkpoints: [await coveringLink(fx, cert)],
+        keyXy: root.keyXy,
+      },
+    ];
+    for (const trust of roots) {
+      // Control: without the attached payload the receipt is judged on its
+      // own merits, which never fails at the parse stage.
+      expect((await run(fx, trust)).stage, trust.root).not.toBe("parse");
+      for (const peak of [fx.peak, new Uint8Array(32).fill(0x77)]) {
+        const r = await run(
+          fx,
+          trust,
+          {},
+          STATEMENT,
+          withAttachedPeak(fx, peak),
+        );
+        expect(r.ok, trust.root).toBe(false);
+        expect(r.stage, trust.root).toBe("parse");
+        expect(r.reason, trust.root).toBe("receipt_malformed");
+      }
+    }
+  });
+
+  it("a different statement reaches a different peak, which no root anchors", async () => {
+    const fx = await fixture();
+    const other = buildStatement(new TextEncoder().encode("a different one"));
+    const r = await run(
+      fx,
+      {
+        root: "known-accumulator",
+        accumulator: snapshotOverPeaks([fx.peak], 3n),
+      },
+      {},
+      other,
+    );
     expect(r.ok).toBe(false);
-    expect(r.reason).toBe("peak_not_in_checkpoint_chain");
+    expect(r.anchor?.anchored).toBe(false);
+    expect(r.reason).toBe("peak_not_in_known_accumulator");
   });
 });
 
-describe("known-accumulator over the REAL lane-A bundle", () => {
-  const receipt = readFixture("lane-a/receipt.cbor");
-  const statement = readFixture("lane-a/statement.cose");
-  const accumulator = readFixture("lane-a/accumulator.cbor");
-  const entryId = LANE_A_MANIFEST.entryId;
-
-  const verify = (acc: Uint8Array) =>
-    verifyReceipt({
-      receipt,
-      payload: statement,
-      entryId,
-      trust: { root: "known-accumulator", accumulator: acc },
+describe("known-accumulator over a run-time anchored statement receipt", () => {
+  it("passes against an accumulator that holds the peak, and reports its position", async () => {
+    const fx = await fixture();
+    const r = await verifyReceipt({
+      receipt: fx.receipt,
+      statement: STATEMENT,
+      trust: {
+        root: "known-accumulator",
+        accumulator: snapshotOverPeaks([fx.peak], 3n),
+      },
     });
-
-  it("passes against the accumulator the contract published, at the peak's position", async () => {
-    const r = await verify(accumulator);
     expect(r.ok).toBe(true);
     expect(r.anchor).toMatchObject({
       anchored: true,
-      anchoredSize: "11",
-      peakCount: 3,
-      matchedPeak: 1,
+      anchoredSize: "3",
+      peakCount: 1,
+      matchedPeak: 0,
     });
   });
 
-  it("fails when the real peak is in the list at the wrong position", async () => {
-    const snap = decodeKnownAccumulator(accumulator);
-    const peaks = [...snap.accumulator];
-    // Swap the real peak (position 1: node 9 of peaks [6, 9, 10]) to the front.
-    [peaks[0], peaks[1]] = [peaks[1]!, peaks[0]!];
-    const r = await verify(
-      encodeKnownAccumulator({ ...snap, accumulator: peaks }),
+  it("fails when the accumulator holds a different peak", async () => {
+    const fx = await fixture();
+    const snap = decodeKnownAccumulator(
+      snapshotOverPeaks([new Uint8Array(32).fill(0x31)], 3n),
     );
+    const r = await verifyReceipt({
+      receipt: fx.receipt,
+      statement: STATEMENT,
+      trust: {
+        root: "known-accumulator",
+        accumulator: encodeKnownAccumulator(snap),
+      },
+    });
     expect(r.ok).toBe(false);
     expect(r.anchor?.anchored).toBe(false);
   });
@@ -467,7 +500,7 @@ describe("checkpoint-chain: typed mappings", () => {
         keyXy: root.keyXy,
       },
       {},
-      PAYLOAD,
+      STATEMENT,
       new Uint8Array([1, 2, 3]),
     );
     expect(r.ok).toBe(false);
@@ -478,34 +511,22 @@ describe("checkpoint-chain: typed mappings", () => {
   it("a match on a non-zero peak reports that peak's index", async () => {
     const { fx, root, cert } = await chain();
     // A receipt for the leaf at node 3 of a size-4 MMR (peaks: node 2, node 3):
-    // empty path, so the leaf hash IS the peak, and it is peak position 1.
+    // empty path, so the leaf value IS the peak, and it is peak position 1.
     const leafIdx = 3n;
-    const entryId = `${"02".repeat(8)}${leafIdx.toString(16).padStart(16, "0")}`;
-    const protectedBytes = encodeCborDeterministic(
-      new Map<number, unknown>([[1, -7]]),
-    );
-    const receipt = encodeCborDeterministic([
-      protectedBytes,
-      new Map<number, unknown>([
-        [
-          396,
-          new Map<number, unknown>([
-            [
-              -1,
-              [
-                new Map<number, unknown>([
-                  [1, leafIdx],
-                  [2, []],
-                ]),
-              ],
-            ],
-          ]),
-        ],
-      ]),
-      null,
-      new Uint8Array(64),
-    ]);
-    const leafHash = await univocityLeafHash(fx.idtimestampBe8, fx.inner);
+    const entryDigest = await statementEntryDigest(STATEMENT);
+    const receipt = encodeInclusionReceipt({
+      protectedHeader: RECEIPT_PROTECTED_HEADER,
+      extras: new Map(),
+      proofs: [
+        {
+          mmrIndex: leafIdx,
+          path: [],
+          tsLeafData: encodeTsLeafData(FIXTURE_IDTIMESTAMP),
+        },
+      ],
+      signature: new Uint8Array(64),
+    });
+    const leafHash = await leafAt(leafIdx, FIXTURE_IDTIMESTAMP, entryDigest);
     const node2 = new Uint8Array(32).fill(0x55);
     const link = await buildLink(
       fx,
@@ -516,8 +537,7 @@ describe("checkpoint-chain: typed mappings", () => {
     );
     const r = await verifyReceipt({
       receipt,
-      payload: PAYLOAD,
-      entryId,
+      statement: STATEMENT,
       trust: {
         root: "checkpoint-chain",
         checkpoints: [link],
@@ -529,26 +549,24 @@ describe("checkpoint-chain: typed mappings", () => {
   });
 });
 
-describe("recomputeReceiptPeak never trusts an attached peak", () => {
-  it("throws when the attached peak disagrees with leaf + path", async () => {
+describe("recomputeReceiptPeak reads the position and time from the receipt", () => {
+  it("returns the peak, the node index and the idtimestamp the receipt holds", async () => {
     const fx = await fixture();
-    const cose = decodeCborDeterministic(fx.receipt) as unknown[];
-    cose[2] = new Uint8Array(32).fill(0x77);
-    const forged = encodeCborDeterministic(cose);
-    await expect(
-      recomputeReceiptPeak({
-        receiptCbor: forged,
-        idtimestampBe8: fx.idtimestampBe8,
-        inner: fx.inner,
-      }),
-    ).rejects.toThrow(/attached peak does not match/);
-    // The honest attached peak is accepted and equals the recomputation.
-    cose[2] = fx.peak;
-    const ok = await recomputeReceiptPeak({
-      receiptCbor: encodeCborDeterministic(cose),
-      idtimestampBe8: fx.idtimestampBe8,
-      inner: fx.inner,
+    const out = await recomputeReceiptPeak({
+      receiptCbor: fx.receipt,
+      entryDigest: fx.entryDigest,
     });
-    expect(ok.peak).toEqual(fx.peak);
+    expect(out.peak).toEqual(fx.peak);
+    expect(out.leafIndex).toBe(1n);
+    expect(out.idtimestamp).toBe(FIXTURE_IDTIMESTAMP);
+  });
+
+  it("a different entry-digest reaches a different peak", async () => {
+    const fx = await fixture();
+    const out = await recomputeReceiptPeak({
+      receiptCbor: fx.receipt,
+      entryDigest: new Uint8Array(32).fill(0x09),
+    });
+    expect(out.peak).not.toEqual(fx.peak);
   });
 });

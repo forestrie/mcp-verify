@@ -261,11 +261,9 @@ function stubRunCli(_bin, args) {
   }
   if (cmd === "register") {
     writeFileSync(flag("--out"), Buffer.from("DRY-RUN-RECEIPT-CBOR"));
-    const entryId = "0".repeat(32);
     return {
       status: 0,
       stdout: JSON.stringify({
-        entryId,
         statusUrl: "dry-run://status",
         receiptUrl: "dry-run://receipt",
       }),
@@ -322,7 +320,7 @@ const DELEGATE_TTL_SECONDS = "86400";
  * so both `--dry-run` and unit tests can swap in stubs without touching a
  * network or a subprocess.
  *
- * @returns {Promise<{outDir: string, entryId: string, provenance: object}>}
+ * @returns {Promise<{outDir: string, provenance: object}>}
  */
 export async function selfRegister(opts = {}) {
   const env = opts.env ?? process.env;
@@ -494,26 +492,10 @@ export async function selfRegister(opts = {}) {
         `forestrie register failed (exit ${registerRes.status}): ${registerRes.stderr.trim() || registerRes.stdout.trim()}`,
       );
     }
-    let registerJson;
-    try {
-      registerJson = JSON.parse(registerRes.stdout);
-    } catch {
-      throw new SelfRegisterError(
-        `forestrie register --json produced non-JSON stdout: ${registerRes.stdout}`,
-      );
-    }
-    const entryId = registerJson.entryId;
-    if (typeof entryId !== "string" || entryId === "") {
-      throw new SelfRegisterError(
-        `forestrie register --json output has no entryId: ${registerRes.stdout}`,
-      );
-    }
-
     const genesisBytes = await fetchGenesis(baseUrl, logId, { env, log });
     writeFileSync(join(stageDir, "genesis.cbor"), genesisBytes);
-    writeFileSync(join(stageDir, "entry-id.txt"), entryId);
     // No trailing newline: this is the exact 64-byte-as-base64 value, not a
-    // text line — the same convention as entry-id.txt above.
+    // text line.
     writeFileSync(join(stageDir, "log-key.xy.b64"), publicKeyXyBase64);
 
     const bundleFiles = [
@@ -522,7 +504,6 @@ export async function selfRegister(opts = {}) {
       "receipt.cbor",
       "genesis.cbor",
       "log-key.xy.b64",
-      "entry-id.txt",
     ];
     const manifest = {
       comment:
@@ -547,10 +528,8 @@ export async function selfRegister(opts = {}) {
       copyFileSync(join(stageDir, f), join(outDir, f));
     }
 
-    log(
-      `self-register: wrote ${bundleFiles.length + 1} files to ${outDir} (entryId=${entryId})`,
-    );
-    return { outDir, entryId, provenance };
+    log(`self-register: wrote ${bundleFiles.length + 1} files to ${outDir}`);
+    return { outDir, provenance };
   } finally {
     rmSync(stageDir, { recursive: true, force: true });
   }

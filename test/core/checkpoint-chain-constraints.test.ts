@@ -19,21 +19,24 @@ import {
   encodedAttestationFor,
   type Ks256Fixture,
 } from "./ks256-fixture.js";
+import { buildStatement } from "./receipt-01.js";
+import { tamperIdtimestamp } from "./tamper.js";
+import { statementEntryDigest } from "@forestrie/receipt-verify";
 
-const PAYLOAD = new TextEncoder().encode("a chain-rooted statement");
+const STATEMENT = buildStatement(
+  new TextEncoder().encode("a chain-rooted statement"),
+);
 
 async function fixture(
   opts?: Parameters<typeof buildKs256Fixture>[1],
 ): Promise<Ks256Fixture> {
-  const inner = new Uint8Array(await crypto.subtle.digest("SHA-256", PAYLOAD));
-  return buildKs256Fixture(inner, opts);
+  return buildKs256Fixture(await statementEntryDigest(STATEMENT), opts);
 }
 
 function run(fx: Ks256Fixture, trust: TrustRoot, att?: Uint8Array) {
   return verifyReceipt({
     receipt: fx.receipt,
-    payload: PAYLOAD,
-    entryId: fx.entryId,
+    statement: STATEMENT,
     trust,
     ...(att !== undefined ? { ks256Attestation: att } : {}),
   });
@@ -184,16 +187,14 @@ describe("checkpoint-chain: delegation limits per link", () => {
     expect(r.detail).toMatch(/checkpoint 1 was signed under a delegation/);
   });
 
-  it("a forged entryId cannot turn an honest chain into a delegation violation", async () => {
+  it("a forged idtimestamp cannot turn an honest chain into a delegation violation", async () => {
     const fx = await fixture();
     const root = await newEs256Root();
     // The cert is live for the REAL leaf time, expired for a far-future one.
     const cert = await buildEs256Cert(root, fx, wide(fx));
-    const forged = `${"ff".repeat(8)}0000000000000001`;
     const r = await verifyReceipt({
-      receipt: fx.receipt,
-      payload: PAYLOAD,
-      entryId: forged,
+      receipt: tamperIdtimestamp(fx.receipt),
+      statement: STATEMENT,
       trust: {
         root: "checkpoint-chain",
         checkpoints: [await coveringLink(fx, cert)],
