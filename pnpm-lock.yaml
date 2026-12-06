@@ -9,11 +9,11 @@ importers:
   .:
     dependencies:
       '@forestrie/encoding':
-        specifier: 0.16.0
-        version: 0.16.0
+        specifier: 0.17.0
+        version: 0.17.0
       '@forestrie/receipt-verify':
-        specifier: 4.1.0
-        version: 4.1.0
+        specifier: 5.0.0
+        version: 5.0.0
       '@modelcontextprotocol/sdk':
         specifier: 1.30.0
         version: 1.30.0(zod@4.5.4)
@@ -22,8 +22,8 @@ importers:
         version: 4.5.4
     devDependencies:
       '@forestrie/delegation-cose':
-        specifier: 0.8.0
-        version: 0.8.0
+        specifier: 0.9.0
+        version: 0.9.0
       '@forestrie/merklelog':
         specifier: 0.8.0
         version: 0.8.0
@@ -210,17 +210,17 @@ packages:
   '@forestrie/chain-rpc@0.3.0':
     resolution: {integrity: sha512-HLLu2EiIJ5sfEtyNwK7f8lCfJQBzZd/BiTZk7lMLwQe4EAA8Ju/RvqqmDyKgf2VqlsnCZi4oJoR6gzVOTmIxDg==}
 
-  '@forestrie/delegation-cose@0.8.0':
-    resolution: {integrity: sha512-9OI/S3C62/m4czvpvEzKBh38tvatCiyTo2GOJxRs854gpcdwu9uXQ9gfpLz2KLc03iqzo2LTZVJsqFgIKBRwVw==}
+  '@forestrie/delegation-cose@0.9.0':
+    resolution: {integrity: sha512-APBIpQEGa8CXRhcWhcayLG+XV+Z1DeJbI9zh/jc860l+hdj2/iL+4d2ndppiGrqV2ibCyVxx327wQ0kU11L5Tw==}
 
-  '@forestrie/encoding@0.16.0':
-    resolution: {integrity: sha512-ZDuWg4x8iUz0P7afsuXq2r5J1GM+TSpCZn+0NpKkYOiiMO/8xVvsQMfjfZ+5Dj3IkOArnJ8TagqgHAuEznXRtg==}
+  '@forestrie/encoding@0.17.0':
+    resolution: {integrity: sha512-4WTaln6deGlLzT4FbMx0YJiDI6i7J93goIJrS4vr0dYXWNLHYnhU2TuiYpm60hprzHveLm7DCXGRt6AiszFXXg==}
 
   '@forestrie/merklelog@0.8.0':
     resolution: {integrity: sha512-6CvsA+RYF3lxMyJm183l3WgxuDnacaB6AeUS7rlu44ecZS9K4CXiZs8YcpmJnttm/SsLxbPQ3g5tOdzhZ57H2A==}
 
-  '@forestrie/receipt-verify@4.1.0':
-    resolution: {integrity: sha512-babrOfmul20wDDWAm4XCA0ez0Pl5H3QmH7s+qmAszDwGVxBJpyTvMe6JWzdgRuzwhdszCGJsrdVqgtqJn52GPQ==}
+  '@forestrie/receipt-verify@5.0.0':
+    resolution: {integrity: sha512-JfaGqpZr+aeR/vriViP49YeQeEJ9LQIpHwMH2RK1QEtOjoypxzpDDb1/iGE2lUVdG5D81JLdvA37+KNFVI1qaQ==}
 
   '@hono/node-server@2.1.1':
     resolution: {integrity: sha512-ELuehkj5VCBdgEw9zs+ivkKwyzzUCSQuE96YmiPvn1ECBoZCczbFXJLeEGMTYjphP6gydh4pHMqEYPVMYUVgQg==}
@@ -1100,23 +1100,23 @@ snapshots:
 
   '@forestrie/chain-rpc@0.3.0': {}
 
-  '@forestrie/delegation-cose@0.8.0':
+  '@forestrie/delegation-cose@0.9.0':
     dependencies:
-      '@forestrie/encoding': 0.16.0
+      '@forestrie/encoding': 0.17.0
       '@noble/curves': 1.9.7
       '@noble/hashes': 1.8.0
 
-  '@forestrie/encoding@0.16.0':
+  '@forestrie/encoding@0.17.0':
     dependencies:
       '@noble/curves': 1.9.7
 
   '@forestrie/merklelog@0.8.0': {}
 
-  '@forestrie/receipt-verify@4.1.0':
+  '@forestrie/receipt-verify@5.0.0':
     dependencies:
       '@forestrie/chain-rpc': 0.3.0
-      '@forestrie/delegation-cose': 0.8.0
-      '@forestrie/encoding': 0.16.0
+      '@forestrie/delegation-cose': 0.9.0
+      '@forestrie/encoding': 0.17.0
       '@forestrie/merklelog': 0.8.0
       '@noble/hashes': 1.8.0
 

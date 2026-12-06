@@ -237,6 +237,20 @@ network — is excluded from this package **by construction**. There is no
 branch for it, and a CI gate bundles the core for `platform: "browser"` and
 fails on any edge to a node builtin, let alone a socket.
 
+## 0.10.0 changes
+
+This package moves to canopy's consolidated CBOR and COSE packages
+(`@forestrie/receipt-verify` 5.0.0, `@forestrie/encoding` 0.17.0), which
+read and write a grant through one codec and one log-id check. No verdict or
+reason changes, in this suite or in the protocol's -01 vectors.
+
+- **A grant's log id is refused with encoding's wording.** Key 1 or 2 off
+  its 32-byte form, or whose high 16 bytes are not zero (ADR-0076), is
+  still `grant_payload_mismatch`. Its `detail` now reads
+  `wire log id must be 32 bytes, got N` or
+  `wire log id's high 16 bytes are not zero`. Match on `reason`, not on
+  `detail`.
+
 ## 0.9.0 changes: draft -01
 
 This package moves to the published draft -01 packages

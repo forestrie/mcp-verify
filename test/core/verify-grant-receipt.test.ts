@@ -446,7 +446,7 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
       expect(result.ok).toBe(false);
       expectGrantRefused(result);
       expect(result.detail).toMatch(
-        new RegExp(`key ${key} is not a UUID left-padded with zeros`),
+        new RegExp(`key ${key}: wire log id's high 16 bytes are not zero`),
       );
     },
   );
@@ -465,22 +465,22 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
         v[0] = 0x01;
         m.set(1, v);
       },
-      /left-padded/,
+      /key 1: wire log id's high 16 bytes are not zero/,
     ],
     [
       "a short log id (31 bytes)",
       (m) => m.set(1, (m.get(1) as Uint8Array).slice(1)),
-      /key 1 is 31 bytes, not 32/,
+      /key 1: wire log id must be 32 bytes, got 31/,
     ],
     [
       "a short owner log id (31 bytes)",
       (m) => m.set(2, (m.get(2) as Uint8Array).slice(1)),
-      /key 2 is 31 bytes, not 32/,
+      /key 2: wire log id must be 32 bytes, got 31/,
     ],
     [
       "a 33-byte log id",
       (m) => m.set(1, new Uint8Array([0, ...(m.get(1) as Uint8Array)])),
-      /key 1 is 33 bytes, not 32/,
+      /key 1: wire log id must be 32 bytes, got 33/,
     ],
     [
       "a 9-byte flags field",
