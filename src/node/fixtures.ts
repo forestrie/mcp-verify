@@ -161,7 +161,7 @@ export function readSelfFixture(name: string): Uint8Array {
 
 /** The five files `scripts/self-register.mjs` writes, minus `manifest.json`
  *  (a sha256 index, not a `SelfBundle` field). `loadSelfBundle` requires all
- *  six before treating the bundle as present, so a partially-written or
+ *  five before treating the bundle as present, so a partially-written or
  *  corrupted directory reads as absent rather than throwing mid-read. */
 export const SELF_BUNDLE_FILES = [
   "provenance.json",
