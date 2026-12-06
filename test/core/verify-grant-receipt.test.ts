@@ -248,8 +248,11 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
      * hash to the payload and only a field rule can refuse them.
      */
     signMutated = false,
-    /** Further unprotected-header entries, e.g. label 394's receipts. */
-    extraUnprotected: [number, unknown][] = [],
+    /**
+     * Further unprotected-header entries. Defaults to the one receipt at
+     * label 394 a transparent grant carries; pass `[]` for a grant with none.
+     */
+    extraUnprotected: [number, unknown][] = [[394, [clean().receipt]]],
   ): Promise<Uint8Array> {
     const c = clean();
     const decoded = decodeCborDeterministic(c.committedGrant) as Map<
@@ -303,6 +306,18 @@ describe("verifyGrantReceipt — input validation is ours, not the reference's",
       false,
       [[394, [c.receipt, c.receipt]]],
     );
+    const result = await verifyGrantReceipt({
+      receipt: c.receipt,
+      committedGrant,
+      trust: { root: "genesis", genesis: GENESIS },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.reason).toContain("receipt_count");
+  });
+
+  it("a transparent grant with no receipt at 394 is refused for its receipt count, the receipt supplied separately or not", async () => {
+    const c = clean();
+    const committedGrant = await coseWrapCommittedGrant(() => {}, false, []);
     const result = await verifyGrantReceipt({
       receipt: c.receipt,
       committedGrant,

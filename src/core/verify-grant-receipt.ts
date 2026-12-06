@@ -86,14 +86,15 @@ function looksLikeRawGrantPayload(bytes: Uint8Array): boolean {
 /**
  * A transparent grant carries exactly one receipt at label 394, as a
  * one-element array of byte strings; a grant verifier refuses any other
- * count as `receipt_count` (protocol vectors). A grant with no 394 is the
- * grant as registered, the receipt supplied separately, and is accepted.
+ * count as `receipt_count` (log-authority-and-grants.md section 2.3). An
+ * absent 394 is a count of zero and is refused too, as receipt-verify's
+ * transparent-statement verifier does; the separately supplied receipt does
+ * not relax that.
  */
 function requireOneReceiptAt394(bytes: Uint8Array): void {
   const receipts = readUnprotectedHeader(readStatementEnvelope(bytes)).get(
     394,
   );
-  if (receipts === undefined) return;
   if (
     !Array.isArray(receipts) ||
     receipts.length !== 1 ||
@@ -102,7 +103,11 @@ function requireOneReceiptAt394(bytes: Uint8Array): void {
     throw new ReceiptRefusal(
       "receipt_count",
       `label 394 must hold exactly one receipt as a byte string, found ${
-        Array.isArray(receipts) ? `${receipts.length} items` : "a non-array"
+        Array.isArray(receipts)
+          ? `${receipts.length} items`
+          : receipts === undefined
+            ? "none"
+            : "a non-array"
       }`,
     );
   }
