@@ -116,6 +116,10 @@ describe("verifyReceipt — a Signed Statement and its -01 receipt", () => {
       );
       expect(r.questions.attribution.status, root.root).toBe("failed");
       expect(r.questions.attribution.note, root.root).toContain("envelope");
+      // No peak was computed, so split-view has nothing to report.
+      expect(r.questions["split-view"].status, root.root).toBe(
+        "not_answered_by_this_root",
+      );
       expect(
         r.diagnostics.map((d) => d.code),
         root.root,
